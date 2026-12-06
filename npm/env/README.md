@@ -15,4 +15,4 @@ Commands: `run -- CMD`, `export`, `get KEY`, `ls`, `set KEY=VALUE`, `unset KEY`,
 
 Credentials: `VALL_ENV_API_KEY`, then `VALL_API_KEY`. Without a key it uses the session `vall login` saved, if any.
 
-Guide: https://vall.fyi/docs/env/ci · Also as a static binary: `curl -fsSL https://vall.fyi/install.sh | sh -s -- --env-only`
+Guide: https://vall.fyi/docs/env/guides/ci · Also as a static binary: `curl -fsSL https://vall.fyi/install.sh | sh -s -- --env-only`
