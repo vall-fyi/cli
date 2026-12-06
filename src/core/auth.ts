@@ -6,6 +6,7 @@
 import { hostname } from "node:os";
 import { readConfig, readJson, writeConfig, writeJson } from "./config";
 import * as keychain from "./keychain";
+import { launch, sleep, which } from "./sys";
 import { CliError, die } from "./out";
 import { VERSION } from "../version";
 
@@ -15,7 +16,11 @@ type Cached = { token: string; exp: number; org: OrgRef };
 
 export const envKey = (app?: string) =>
   (app && process.env[`VALL_${app.toUpperCase().replace(/[^A-Z0-9]/g, "_")}_API_KEY`]) || process.env.VALL_API_KEY || undefined;
-export const session = () => keychain.load(readConfig().store);
+export const keyVar = (app: string) => `VALL_${app.toUpperCase().replace(/[^A-Z0-9]/g, "_")}_API_KEY`;
+let loaded: string | null | undefined;
+/** The `vall login` session, read once per process (a keychain lookup starts a program). */
+export const session = () => (loaded === undefined ? (loaded = keychain.load(readConfig().store)) : loaded);
+const forget = () => { loaded = undefined; };
 export const orgWanted = () => process.env.VALL_ORG || readConfig().org || "";
 
 async function accounts(path: string, init: RequestInit & { body?: string } = {}) {
@@ -39,7 +44,7 @@ export async function accessToken(force = false): Promise<Cached> {
   const { r, j } = await accounts("/api/cli/token", { method: "POST", headers: { "content-type": "application/json" },
     body: JSON.stringify({ grant_type: "refresh_token", refresh_token: s, org: want }) });
   if (!r.ok) {
-    if (j.error === "invalid_grant") { keychain.remove(); writeJson("tokens.json", {}); }
+    if (j.error === "invalid_grant") { keychain.remove(); forget(); writeJson("tokens.json", {}); }
     return die(j.error_description ?? j.error?.message ?? `accounts: HTTP ${r.status}`, j.error === "invalid_grant" ? 4 : 1);
   }
   const got: Cached = { token: j.access_token, exp: Math.floor(Date.now() / 1000) + Number(j.expires_in ?? 3600), org: j.org };
@@ -53,6 +58,7 @@ export async function accessToken(force = false): Promise<Cached> {
 export async function bearer(app: string, force = false): Promise<{ token: string; via: "api_key" | "session"; org?: OrgRef }> {
   const k = envKey(app);
   if (k) return { token: k, via: "api_key" };
+  if (!session()) return die(`Not signed in. Run \`vall login\`, or set ${keyVar(app)} (an API key from ${app}'s Settings → API keys) for CI.`, 4);
   const t = await accessToken(force);
   return { token: t.token, via: "session", org: t.org };
 }
@@ -68,11 +74,12 @@ export async function login(o: { browser: boolean; org?: string; print: (s: stri
   let interval = Math.max(1, Number(d.interval ?? 5));
   const until = Date.now() + Number(d.expires_in ?? 600) * 1000;
   while (Date.now() < until) {
-    await Bun.sleep(interval * 1000);
+    await sleep(interval * 1000);
     const { r: tr, j: t } = await accounts("/api/cli/token", { method: "POST", headers: { "content-type": "application/json" },
       body: JSON.stringify({ grant_type: "urn:ietf:params:oauth:grant-type:device_code", device_code: d.device_code }) });
     if (tr.ok && t.refresh_token) {
       const store = keychain.save(t.refresh_token);
+      forget();
       writeJson("tokens.json", {});
       writeConfig({ store, user: t.user?.email, session: t.session, org: o.org || t.org?.handle });
       return { user: t.user as { email: string; name: string }, org: t.org as OrgRef, store };
@@ -88,6 +95,7 @@ export async function logout() {
   const s = session();
   if (s) await accounts("/api/cli/logout", { method: "POST", headers: { authorization: `Bearer ${s}` } }).catch(() => null);
   keychain.remove();
+  forget();
   writeJson("tokens.json", {});
   writeConfig({ user: undefined, session: undefined, store: undefined });
   return !!s;
@@ -107,6 +115,6 @@ export function openBrowser(url: string) {
   if (process.env.VALL_NO_BROWSER) return false;
   const cmd = process.platform === "darwin" ? ["open", url] : process.platform === "win32" ? ["cmd", "/c", "start", "", url]
     : process.env.DISPLAY || process.env.WAYLAND_DISPLAY ? ["xdg-open", url] : null;
-  if (!cmd || !Bun.which(cmd[0]!)) return false;
-  try { Bun.spawn(cmd, { stdout: "ignore", stderr: "ignore", stdin: "ignore" }).unref(); return true; } catch { return false; }
+  if (!cmd || !which(cmd[0]!)) return false;
+  return launch(cmd);
 }

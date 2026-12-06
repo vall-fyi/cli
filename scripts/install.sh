@@ -1,12 +1,22 @@
 #!/bin/sh
 # Installs vall, the vAll command line: https://vall.fyi/docs/platform/cli
 #   curl -fsSL https://vall.fyi/install.sh | sh
+#   curl -fsSL https://vall.fyi/install.sh | sh -s -- --env-only    just vall-env (`vall env` alone, for CI and servers)
 # Downloads the binary for this OS and CPU from the release, checks it against the release's SHA256SUMS, and puts it in
 # /usr/local/bin when that's writable, else ~/.local/bin. Settings (environment):
 #   VALL_VERSION=1.2.3       a specific version (default: the latest)
 #   VALL_INSTALL_DIR=/path   where to put it
 #   VALL_DOWNLOAD_URL=…      release base (default https://github.com/vall-fyi/cli/releases)
 set -eu
+
+name=vall
+for a in "$@"; do
+  case "$a" in
+    --env-only) name=vall-env ;;
+    *) printf 'vall install: unknown option %s (use --env-only for vall-env)\n' "$a" >&2; exit 2 ;;
+  esac
+done
+[ "${VALL_INSTALL_ENV_ONLY:-}" = 1 ] && name=vall-env
 
 say() { printf '%s\n' "$*" >&2; }
 fail() { say "vall install: $*"; exit 1; }
@@ -27,7 +37,7 @@ if [ "$os" = darwin ] && [ "$arch" = x64 ] && [ "$(sysctl -n sysctl.proc_transla
 
 base=${VALL_DOWNLOAD_URL:-https://github.com/vall-fyi/cli/releases}
 if [ -n "${VALL_VERSION:-}" ]; then url="$base/download/v${VALL_VERSION#v}"; else url="$base/latest/download"; fi
-asset="vall-$os-$arch"
+asset="$name-$os-$arch"
 
 if command -v curl >/dev/null 2>&1; then get() { curl -fsSL --retry 2 -o "$2" "$1"; }
 elif command -v wget >/dev/null 2>&1; then get() { wget -q -O "$2" "$1"; }
@@ -39,22 +49,22 @@ else fail "needs sha256sum or shasum to check the download"; fi
 tmp=$(mktemp -d 2>/dev/null || mktemp -d -t vall)
 trap 'rm -rf "$tmp"' EXIT INT TERM
 say "Downloading $asset…"
-get "$url/$asset" "$tmp/vall" || fail "couldn't download $url/$asset"
+get "$url/$asset" "$tmp/$name" || fail "couldn't download $url/$asset"
 get "$url/SHA256SUMS" "$tmp/SHA256SUMS" || fail "couldn't download $url/SHA256SUMS"
 want=$(awk -v f="$asset" '$2 == f || $2 == "*" f { print $1 }' "$tmp/SHA256SUMS")
 [ -n "$want" ] || fail "$asset isn't in SHA256SUMS"
-[ "$(sum "$tmp/vall")" = "$want" ] || fail "checksum mismatch for $asset: not installing it"
-chmod 755 "$tmp/vall"
+[ "$(sum "$tmp/$name")" = "$want" ] || fail "checksum mismatch for $asset: not installing it"
+chmod 755 "$tmp/$name"
 
 dir=${VALL_INSTALL_DIR:-}
 if [ -z "$dir" ]; then
   if [ -w /usr/local/bin ]; then dir=/usr/local/bin; else dir="$HOME/.local/bin"; fi
 fi
 mkdir -p "$dir" || fail "can't create $dir"
-mv -f "$tmp/vall" "$dir/vall" || fail "can't write $dir/vall (set VALL_INSTALL_DIR, or run with sudo)"
-say "Installed $("$dir/vall" --version) to $dir/vall"
+mv -f "$tmp/$name" "$dir/$name" || fail "can't write $dir/$name (set VALL_INSTALL_DIR, or run with sudo)"
+say "Installed $name $("$dir/$name" --version) to $dir/$name"
 case ":$PATH:" in
   *":$dir:"*) ;;
   *) say "Add $dir to your PATH:  export PATH=\"$dir:\$PATH\"" ;;
 esac
-say "Next: vall login"
+if [ "$name" = vall ]; then say "Next: vall login"; else say "Next: export VALL_ENV_API_KEY=… and vall-env run -- <command>"; fi

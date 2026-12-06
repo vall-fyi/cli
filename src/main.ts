@@ -7,6 +7,7 @@ import { env } from "./apps/env";
 import { flags } from "./apps/flags";
 import { hooks } from "./apps/hooks";
 import { pass } from "./apps/pass";
+import { pilot } from "./apps/pilot";
 import { shots } from "./apps/shots";
 import { tasks } from "./apps/tasks";
 import { UsageError } from "./core/args";
@@ -27,6 +28,7 @@ Apps
   flags                 feature flags                                    vall flags set new-ui on -p web
   hooks                 forward live webhooks to localhost               vall hooks listen hk_… --forward http://localhost:3000
   pass                  read secrets (decrypted locally)                 vall pass get "Work/GitHub"
+  pilot                 drive your Chrome through the Pilot extension    vall pilot text --tab 12
   shots                 screenshots and PDFs of pages                    vall shots https://example.com --full
   tasks                 projects and tasks                               vall tasks list -p NTS
   api                   any app's API                                    vall api tasks GET /tasks -q status=Review
@@ -41,7 +43,7 @@ Docs: https://vall.fyi/docs/platform/cli`;
 
 const COMMANDS: Record<string, (argv: string[]) => Promise<unknown>> = {
   login, logout: () => logout(), whoami, org, orgs: (a) => org(["list", ...a]), apps, api: apiCmd, update,
-  env, flags, hooks, pass, shots, tasks,
+  env, flags, hooks, pass, pilot, shots, tasks,
   version: async () => log(VERSION), help: async () => log(HELP),
 };
 

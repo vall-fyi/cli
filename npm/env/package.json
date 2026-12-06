@@ -1,0 +1,14 @@
+{
+  "name": "@vall.fyi/env",
+  "version": "0.0.0",
+  "description": "vall-env: variables from vAll Env into processes, CI and .env files. One JS file, Node ≥ 18 or Bun, no dependencies.",
+  "type": "module",
+  "bin": { "vall-env": "bin/vall-env.mjs" },
+  "files": ["bin/vall-env.mjs", "README.md", "LICENSE"],
+  "engines": { "node": ">=18" },
+  "homepage": "https://vall.fyi/docs/env/ci",
+  "repository": { "type": "git", "url": "git+https://github.com/vall-fyi/cli.git" },
+  "author": "vAll (https://vall.fyi)",
+  "license": "MIT",
+  "keywords": ["vall", "env", "dotenv", "secrets", "ci"]
+}

@@ -2,18 +2,13 @@
 // (`secret-tool`, GNOME Keyring / KWallet). Elsewhere, or when that isn't usable (no D-Bus session on a server, Windows for
 // now), a 0600 file in the config dir. VALL_KEYRING=0 forces the file.
 import { readJson, writeJson } from "./config";
+import { run, which } from "./sys";
 
 const SERVICE = "vall.fyi", ACCOUNT = "cli-session";
-const run = (cmd: string[], stdin?: string) => {
-  try {
-    const p = Bun.spawnSync(cmd, { stdin: stdin === undefined ? "ignore" : Buffer.from(stdin), stdout: "pipe", stderr: "pipe", env: process.env });
-    return { ok: p.exitCode === 0, out: p.stdout.toString() };
-  } catch { return { ok: false, out: "" }; }
-};
 const backend = () => {
   if (process.env.VALL_KEYRING === "0") return null;
-  if (process.platform === "darwin" && Bun.which("security")) return "mac";
-  if (process.platform === "linux" && Bun.which("secret-tool") && process.env.DBUS_SESSION_BUS_ADDRESS) return "linux";
+  if (process.platform === "darwin" && which("security")) return "mac";
+  if (process.platform === "linux" && which("secret-tool") && process.env.DBUS_SESSION_BUS_ADDRESS) return "linux";
   return null;
 };
 

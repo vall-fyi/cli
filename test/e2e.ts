@@ -13,6 +13,7 @@ import { join } from "node:path";
 const ROOT = join(import.meta.dir, "..");
 const PLATFORM = process.env.VALL_PLATFORM_DIR ?? `${process.env.HOME}/Projects/vall-platform`;
 const BIN = process.env.VALL_BIN ?? join(ROOT, "dist/release/vall-linux-x64");
+const ENV_BIN = join(ROOT, "dist/release/vall-env-linux-x64"), ENV_JS = join(ROOT, "dist/env/vall-env.mjs");
 const ACCOUNTS = "https://accounts.vall.fyi";
 const T = (await import(`${PLATFORM}/packages/sdk/src/test.ts`)) as typeof import("../../vall-platform/packages/sdk/src/test.ts");
 const user = await T.e2eUser();
@@ -43,7 +44,7 @@ async function startLogin(): Promise<{ p: Subprocess<"ignore", "pipe", "pipe">; 
 const devicePost = (form: Record<string, string>, origin = ACCOUNTS) => fetch(`${ACCOUNTS}/device`, { method: "POST", redirect: "manual",
   headers: { cookie: session.cookie, origin, "content-type": "application/x-www-form-urlencoded" }, body: new URLSearchParams(form) });
 
-let project = "", hookId = "";
+let project = "", hookId = "", envProject = "";
 const browserBits: { close?: () => Promise<void> } = {};
 try {
   // ---- basics without credentials ----
@@ -144,6 +145,24 @@ try {
   const hl = await vall(["hooks", "list", ep.id]);
   ok(hl.code === 0 && /POST\s+\/orders/.test(hl.out), "hooks list <endpoint> shows the request");
 
+  // ---- env with the session: a project, config + secret, run/export/get ----
+  const EP = `e2e-cli-${KEY.toLowerCase()}`;
+  must((await vall(["api", "env", "POST", "/projects", "-d", JSON.stringify({ slug: EP, name: `E2E CLI ${KEY}` })])).code === 0, `env project ${EP}`);
+  envProject = EP;
+  ok((await vall(["env", "set", "-p", EP, "-e", "dev", "--config", "APP_URL=https://e2e.example"])).code === 0
+    && (await vall(["env", "set", "-p", EP, "-e", "dev", "DB_PASSWORD=pa ss\"word"])).code === 0, "vall env set: config + secret");
+  const er = await vall(["env", "run", "-p", EP, "-e", "dev", "--", "sh", "-c", 'echo "$APP_URL|$DB_PASSWORD"; exit 3']);
+  ok(er.code === 3 && er.out.trim() === 'https://e2e.example|pa ss"word', `vall env run injects vars, passes the exit code (${er.code})`);
+  ok((await vall(["env", "get", "-p", EP, "-e", "dev", "DB_PASSWORD"])).out === 'pa ss"word\n', "vall env get");
+
+  // ---- pilot with the session (no browser connected for the e2e user) ----
+  const pb = await vall(["pilot", "browsers"]);
+  ok(pb.code === 0 && Array.isArray(jsonOf(pb.out)), `vall pilot browsers (${pb.code ? pb.err.trim().slice(0, 160) : `${jsonOf(pb.out)?.length} browsers`})`);
+  const pw = await vall(["pilot", "workflows"]), pr = await vall(["pilot", "runs"]);
+  ok(pw.code === 0 && Array.isArray(jsonOf(pw.out)) && pr.code === 0 && Array.isArray(jsonOf(pr.out)), "vall pilot workflows + runs");
+  const pt = await vall(["pilot", "tabs"]);
+  ok(pt.code !== 0 && /None of your browsers|Several browsers|BROWSER_OFFLINE|offline/i.test(pt.err) || pt.code === 0, `vall pilot tabs without a connected browser says so (${pt.err.trim().slice(0, 120)})`);
+
   // ---- a real Tasks API key through VALL_API_KEY ----
   const { chromium } = await import(`${PLATFORM}/node_modules/playwright-core`);
   const cache = `${process.env.HOME}/.cache/ms-playwright`;
@@ -152,11 +171,32 @@ try {
   browserBits.close = () => browser.close();
   const page = await (await browser.newContext()).newPage();
   await T.signIn(page as any, user, "https://tasks.vall.fyi/", /^https:\/\/tasks\.vall\.fyi\/o\/[a-z0-9-]+\/(\?|$)/);
-  await page.goto("https://tasks.vall.fyi/settings");
-  await page.locator("#kn").fill(`E2E CLI ${KEY}`);
-  for (const box of await page.locator("input[name=scope]").all()) await box.check();
-  await page.locator("form[action$='/settings/api-keys']").getByRole("button").click();
-  const apiKey = (await page.locator("pre[data-api-key]").textContent())!.trim();
+  // Settings → API keys is the SDK's standard page in every app: a preset button, or Custom with every scope ticked
+  const sdkKey = async (base: string, name: string, preset?: string) => {
+    await page.goto(`${base}/settings/api-keys`);
+    await page.fill("#ak-name", name);
+    if (preset) await Promise.all([page.waitForNavigation(), page.click(`form[data-access-picker] button[name=preset][value=${preset}]`)]);
+    else {
+      await page.locator("input[name=access][value=custom]").check();
+      for (const box of await page.locator("input[name=scope]").all()) await box.check();
+      await Promise.all([page.waitForNavigation(), page.locator("form[data-access-picker] button[type=submit]").click()]);
+    }
+    return (await page.locator("[data-api-key-created] pre").first().textContent())!.trim();
+  };
+  const revokeKeys = async (base: string) => { // every "E2E CLI " key, this run's and any an earlier failed run left
+    let n = 0;
+    for (let round = 0; round < 10; round++) {
+      await page.goto(`${base}/settings/api-keys`);
+      const row = page.locator("tr[data-key]", { hasText: "E2E CLI " }).first();
+      if (!(await row.count())) break;
+      await row.locator("form[action$='/revoke'] button").click();
+      await page.locator("vall-dialog dialog[open] button.ok").click();
+      await page.waitForURL(/msg=/, { timeout: 10_000 });
+      n++;
+    }
+    return n;
+  };
+  const apiKey = await sdkKey("https://tasks.vall.fyi", `E2E CLI ${KEY}`);
   must(/^vk_live_/.test(apiKey), "Tasks API key made in the Tasks UI");
   const withKey = await vall(["tasks", "list", "-p", KEY, "--json"], { VALL_API_KEY: apiKey });
   ok(withKey.code === 0 && jsonOf(withKey.out)?.some((t: any) => t.key === `${KEY}-1`), "VALL_API_KEY: tasks list with a real API key");
@@ -165,21 +205,47 @@ try {
   ok(wrongApp.code === 4 && /VALL_HOOKS_API_KEY/.test(wrongApp.err) && !wrongApp.err.includes(apiKey), "a Tasks key on Hooks: 401 + hint, key not echoed");
   const wk = await vall(["whoami"], { VALL_API_KEY: apiKey });
   ok(/API key/.test(wk.out) && !wk.out.includes(apiKey), "whoami with an API key (not printed)");
-  // revoke it in the UI (like vall-tasks' e2e), and any "E2E CLI" key an earlier failed run left behind
-  let revoked = 0;
-  for (let round = 0; round < 10; round++) {
-    await page.goto("https://tasks.vall.fyi/settings");
-    let hit = null;
-    for (const f of await page.locator("form[action*='/settings/api-keys/'][action$='/revoke']").all())
-      if ((await f.locator("..").textContent())?.includes("E2E CLI ")) { hit = f; break; }
-    if (!hit) break;
-    page.once("dialog", (d: any) => d.accept()); // native confirm, or the shell's <vall-dialog>
-    T.vallDialog(page as any);
-    await Promise.all([page.waitForNavigation({ timeout: 20_000 }), hit.getByRole("button").click()]);
-    revoked++;
-  }
+  // revoke it in the UI (like vall-tasks' e2e)
+  const revoked = await revokeKeys("https://tasks.vall.fyi");
   ok(revoked >= 1, `API key revoked in the Tasks UI (${revoked})`);
   ok((await vall(["tasks", "projects"], { VALL_API_KEY: apiKey })).code === 4 || (await Bun.sleep(31_000), (await vall(["tasks", "projects"], { VALL_API_KEY: apiKey })).code === 4), "revoked key → exit 4");
+
+  // ---- vall-env in CI mode: an Env API key in VALL_ENV_API_KEY, no login, no keychain, an empty HOME ----
+  await T.signIn(page as any, user, "https://env.vall.fyi/", /^https:\/\/env\.vall\.fyi\/o\/[a-z0-9-]+\//);
+  const readKey = await sdkKey("https://env.vall.fyi", `E2E CLI ${KEY} read`, "read"), fullKey = await sdkKey("https://env.vall.fyi", `E2E CLI ${KEY} full`, "full");
+  must(/^vk_live_/.test(readKey) && /^vk_live_/.test(fullKey), "Env API keys (Read only, Full access) made in the Env UI");
+  const ciHome = mkdtempSync(join(tmpdir(), "vall-env-ci-"));
+  const CI = { PATH: process.env.PATH!, HOME: ciHome, VALL_CONFIG_DIR: join(ciHome, "cfg"), VALL_ENV_PROJECT: EP, VALL_ENV_ENV: "dev" } as Record<string, string>;
+  const runners: [string, string[]][] = [["binary", [ENV_BIN]], ["node bundle", ["node", ENV_JS]]];
+  for (const [what, cmd] of runners) {
+    if (!existsSync(cmd[cmd.length - 1]!)) { ok(false, `vall-env ${what}: ${cmd.at(-1)} missing (scripts/build.sh)`); continue; }
+    const ve = async (args: string[], env: Record<string, string> = {}) => {
+      const p = spawn([...cmd, ...args], { env: { ...CI, ...env }, stdout: "pipe", stderr: "pipe", stdin: "ignore", cwd: ciHome });
+      const [out, err, code] = await Promise.all([new Response(p.stdout).text(), new Response(p.stderr).text(), p.exited]);
+      return { out, err, code };
+    };
+    const none = await ve(["export"]);
+    ok(none.code === 4 && /VALL_ENV_API_KEY/.test(none.err), `vall-env ${what}: no key → exit 4, names VALL_ENV_API_KEY`);
+    const run = await ve(["run", "--", "sh", "-c", 'echo "$APP_URL|$DB_PASSWORD"'], { VALL_ENV_API_KEY: readKey });
+    ok(run.code === 0 && run.out.trim() === 'https://e2e.example|pa ss"word', `vall-env ${what}: run with a Read only key (${run.err.trim().slice(0, 120)})`);
+    const ex = await ve(["export"], { VALL_API_KEY: readKey });
+    ok(ex.code === 0 && ex.out.includes('APP_URL="https://e2e.example"') && ex.out.includes('DB_PASSWORD="pa ss\\"word"'), `vall-env ${what}: export (dotenv) with VALL_API_KEY`);
+    ok((await ve(["get", "DB_PASSWORD"], { VALL_ENV_API_KEY: readKey })).out === 'pa ss"word\n', `vall-env ${what}: get`);
+    const w = await ve(["set", "X=1"], { VALL_ENV_API_KEY: readKey });
+    ok(w.code !== 0 && /env:/.test(w.err) && !w.err.includes(readKey), `vall-env ${what}: a Read only key can't write; the error doesn't echo the key`);
+    const s2 = await ve(["set", `CI_${what === "binary" ? "BIN" : "JS"}=ok`], { VALL_ENV_API_KEY: fullKey });
+    ok(s2.code === 0, `vall-env ${what}: set with a Full access key`);
+    ok((await ve(["whoami"], { VALL_ENV_API_KEY: readKey })).code === 0, `vall-env ${what}: whoami`);
+    ok((await ve(["ls"], { VALL_ENV_API_KEY: "vk_live_nope" })).code === 4, `vall-env ${what}: a bad key → exit 4`);
+  }
+  ok(!existsSync(join(ciHome, "cfg")), "vall-env with a key writes nothing to disk (no config, no token cache)");
+  if (Bun.spawnSync(["docker", "image", "inspect", "node:18-alpine"], { stdout: "ignore", stderr: "ignore" }).exitCode === 0) {
+    const d = Bun.spawnSync(["docker", "run", "--rm", "-e", "VALL_ENV_API_KEY", "-e", "VALL_ENV_PROJECT", "-v", `${ENV_JS}:/vall-env.mjs:ro`, "node:18-alpine",
+      "node", "/vall-env.mjs", "run", "-e", "dev", "--", "sh", "-c", 'echo "$APP_URL"'], { env: { ...process.env, VALL_ENV_API_KEY: readKey, VALL_ENV_PROJECT: EP } });
+    ok(d.exitCode === 0 && d.stdout.toString().trim() === "https://e2e.example", `vall-env node bundle on Node 18 (${d.stderr.toString().trim().slice(0, 120)})`);
+  } else console.log("skip Node 18 check: no node:18-alpine image");
+  rmSync(ciHome, { recursive: true, force: true });
+  ok(await revokeKeys("https://env.vall.fyi") >= 2, "Env API keys revoked");
   await browser.close(); browserBits.close = undefined;
 
   // ---- Settings → Connections lists the CLI sign-in ----
@@ -189,6 +255,7 @@ try {
   // ---- cleanup through the CLI, then logout ----
   ok((await vall(["api", "hooks", "DELETE", `/endpoints/${hookId}`])).code === 0, "hooks endpoint deleted"); hookId = "";
   ok((await vall(["api", "tasks", "DELETE", `/projects/${KEY}`])).code === 0, "tasks project deleted"); project = "";
+  ok((await vall(["api", "env", "DELETE", `/projects/${envProject}`])).code === 0, "env project deleted"); envProject = "";
   const cached = Object.values<any>(jsonOf(readFileSync(join(CFG, "tokens.json"), "utf8")) ?? {})[0]?.token as string;
   const lo = await vall(["logout"]);
   ok(lo.code === 0 && !existsSync(creds) || !jsonOf(readFileSync(creds, "utf8"))?.session, "logout clears the stored session");
@@ -223,7 +290,9 @@ try {
   const inst = join(dir, "bin");
   const sh = spawn(["sh", join(ROOT, "scripts/install.sh")], { env: { ...process.env, VALL_DOWNLOAD_URL: DL, VALL_INSTALL_DIR: inst }, stdout: "pipe", stderr: "pipe" });
   const shOut = (await txt(sh as any));
-  ok(shOut.code === 0 && existsSync(join(inst, "vall")) && /Installed \d+\.\d+\.\d+ to /.test(shOut.out), `install.sh installs and verifies (${shOut.out.trim().split("\n").pop()})`);
+  ok(shOut.code === 0 && existsSync(join(inst, "vall")) && /Installed vall \d+\.\d+\.\d+ to /.test(shOut.out), `install.sh installs and verifies (${shOut.out.trim().split("\n").pop()})`);
+  const she = await txt(spawn(["sh", join(ROOT, "scripts/install.sh"), "--env-only"], { env: { ...process.env, VALL_DOWNLOAD_URL: DL, VALL_INSTALL_DIR: inst }, stdout: "pipe", stderr: "pipe" }) as any);
+  ok(she.code === 0 && existsSync(join(inst, "vall-env")) && /Installed vall-env \d+\.\d+\.\d+ to /.test(she.out), `install.sh --env-only installs vall-env (${she.out.trim().split("\n").at(-2)})`);
   sums = sums.replace(/^[0-9a-f]{64}(?=\s+vall-linux-x64$)/m, "0".repeat(64));
   rmSync(inst, { recursive: true, force: true });
   const sh2 = await txt(spawn(["sh", join(ROOT, "scripts/install.sh")], { env: { ...process.env, VALL_DOWNLOAD_URL: DL, VALL_INSTALL_DIR: inst }, stdout: "pipe", stderr: "pipe" }) as any);
@@ -243,6 +312,12 @@ try {
     ok(n.exitCode === 0 && n.stdout.toString().trim() === readFileSync(join(REL, "VERSION"), "utf8").trim(), "npm launcher runs the platform binary");
     const u = Bun.spawnSync([join(nm, "node_modules/@vall.fyi/cli-linux-x64/bin/vall"), "update"], { env: ENV });
     ok(u.exitCode === 2 && /npm i -g @vall\.fyi\/cli@latest/.test(u.stderr.toString()), "update from an npm install points to npm");
+    const envTgz = join(npmDir, `vall.fyi-env-${readFileSync(join(REL, "VERSION"), "utf8").trim()}.tgz`), envTo = join(nm, "node_modules/@vall.fyi/env");
+    Bun.spawnSync(["mkdir", "-p", envTo]);
+    Bun.spawnSync(["tar", "xzf", envTgz, "-C", envTo, "--strip-components=1"]);
+    const pj = jsonOf(readFileSync(join(envTo, "package.json"), "utf8"));
+    const ev = Bun.spawnSync(["node", join(envTo, pj?.bin?.["vall-env"] ?? "missing"), "--version"], { env: ENV });
+    ok(pj?.name === "@vall.fyi/env" && !pj.dependencies && ev.stdout.toString().trim() === readFileSync(join(REL, "VERSION"), "utf8").trim(), "npm @vall.fyi/env: one file, no dependencies, runs on node");
     rmSync(nm, { recursive: true, force: true });
   }
   rmSync(dir, { recursive: true, force: true });
@@ -254,6 +329,7 @@ try {
   const env = { ...ENV };
   if (hookId) await vall(["api", "hooks", "DELETE", `/endpoints/${hookId}`], env).catch(() => {});
   if (project) await vall(["api", "tasks", "DELETE", `/projects/${project}`], env).catch(() => {});
+  if (envProject) await vall(["api", "env", "DELETE", `/projects/${envProject}`], env).catch(() => {});
   await vall(["logout"]).catch(() => {});
   rmSync(CFG, { recursive: true, force: true });
 }

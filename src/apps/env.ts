@@ -4,8 +4,9 @@ import { dirname, join, resolve } from "node:path";
 import { parse, has, str } from "../core/args";
 import { api } from "../core/http";
 import { die, log, table } from "../core/out";
+import { exec, readText } from "../core/sys";
 
-const HELP = `vall env <command> [-p project] [-e env]
+const help = (prog: string) => `${prog} <command> [-p project] [-e env]
 
   projects                          list projects
   envs                              the project's environments
@@ -20,7 +21,8 @@ const HELP = `vall env <command> [-p project] [-e env]
   whoami                            the credential's kind, scopes and limits
 
 Project and env, highest first: -p/-e, VALL_ENV_PROJECT / VALL_ENV_ENV, .vall-env.json ({"project": "…", "env": "…"})
-in this or a parent directory. Env defaults to dev.`;
+in this or a parent directory. Env defaults to dev.
+Credentials: VALL_ENV_API_KEY or VALL_API_KEY (an API key from Env → Settings → API keys; CI, servers), else \`vall login\`.`;
 
 type Var = { key: string; secret: boolean; value: string | null; version: number };
 const enc = encodeURIComponent;
@@ -34,7 +36,9 @@ function repoFile(): { project?: string; env?: string } {
 }
 const quote = (v: string) => `"${v.replace(/\\/g, "\\\\").replace(/"/g, '\\"').replace(/\n/g, "\\n")}"`;
 
-export async function env(argv: string[]) {
+/** `vall env …`; also the whole of `vall-env` (src/env-main.ts), which passes prog = "vall-env". */
+export async function env(argv: string[], prog = "vall env") {
+  const HELP = help(prog);
   const p = parse(argv, { bool: ["config"], alias: { p: "project", e: "env" } });
   const [cmd, ...args] = p._;
   if (has(p, "help") || (!cmd && !p.rest)) return log(HELP);
@@ -69,13 +73,13 @@ export async function env(argv: string[]) {
       return table(vs.map((v) => [v.key, v.secret ? "secret" : v.value ?? "config", `v${v.version}`]));
     }
     case "get": {
-      if (args.length !== 1) return die("vall env get KEY", 2);
+      if (args.length !== 1) return die(`${prog} get KEY`, 2);
       const v = await api<Var>("env", "GET", envPath(`/vars/${enc(args[0]!)}`));
       if (v.value === null || v.value === undefined) return die(`${args[0]}: value not readable with this credential.`);
       return log(v.value);
     }
     case "set": {
-      if (!args.length) return die("vall env set KEY=VALUE … | vall env set --generate N KEY", 2);
+      if (!args.length) return die(`${prog} set KEY=VALUE … | ${prog} set --generate N KEY`, 2);
       const gen = Number(str(p, "generate") ?? 0);
       for (const a of args) {
         const i = a.indexOf("="), body: Record<string, unknown> = { secret: !has(p, "config") };
@@ -88,7 +92,7 @@ export async function env(argv: string[]) {
       return;
     }
     case "unset": {
-      if (!args.length) return die("vall env unset KEY …", 2);
+      if (!args.length) return die(`${prog} unset KEY …`, 2);
       for (const k of args) { await api("env", "DELETE", envPath(`/vars/${enc(k)}`)); log(`${k} deleted`); }
       return;
     }
@@ -98,19 +102,15 @@ export async function env(argv: string[]) {
       return;
     }
     case "import": {
-      if (args.length !== 1) return die("vall env import FILE (- for stdin)", 2);
-      const src = args[0] === "-" ? await Bun.stdin.text() : await Bun.file(args[0]!).text().catch(() => die(`Can't read ${args[0]}.`));
+      if (args.length !== 1) return die(`${prog} import FILE (- for stdin)`, 2);
+      const src = await readText(args[0]!).catch(() => die(`Can't read ${args[0]}.`));
       const r = await api("env", "POST", envPath("/import"), { body: { dotenv: src, secret: !has(p, "config") } });
       return log(`Imported ${r.imported} variables into ${project}/${envName}`);
     }
     case "run": {
-      if (!p.rest?.length) return die("vall env run -- CMD [ARGS …]", 2);
+      if (!p.rest?.length) return die(`${prog} run -- CMD [ARGS …]`, 2);
       const m = await values();
-      let child: ReturnType<typeof Bun.spawn>;
-      try { child = Bun.spawn(p.rest, { env: { ...process.env, ...m }, stdin: "inherit", stdout: "inherit", stderr: "inherit" }); }
-      catch (e) { return die(`${p.rest[0]}: ${(e as Error).message}`, 127); }
-      for (const s of ["SIGINT", "SIGTERM"] as const) process.on(s, () => child.kill(s));
-      process.exitCode = await child.exited;
+      process.exitCode = await exec(p.rest, { ...process.env, ...m }).catch((e) => die(`${p.rest![0]}: ${(e as Error).message}`, 127));
       return;
     }
     default: return die(`Unknown command "${cmd}".\n\n${HELP}`, 2);

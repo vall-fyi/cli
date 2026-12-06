@@ -34,3 +34,41 @@ test("main: unknown command → 2, help → 0", async () => {
   expect(await main(["help"])).toBe(0);
   expect(await main(["--org"])).toBe(2);
 });
+test("main: pilot help, usage errors → 2 without a network call", async () => {
+  expect(await main(["pilot"])).toBe(0);
+  expect(await main(["pilot", "open"])).toBe(2);
+  expect(await main(["pilot", "nope"])).toBe(2);
+  expect(await main(["pilot", "ask", "x", "--mode", "yolo"])).toBe(2);
+});
+test("vall-env: the same env command, its own name; usage → 2; no credentials → 4", async () => {
+  const { main: envMain } = await import("../src/env-main");
+  const saved = { ...process.env };
+  process.env.VALL_CONFIG_DIR = `${import.meta.dir}/.tmp-cfg-${process.pid}`;
+  process.env.VALL_KEYRING = "0";
+  for (const k of Object.keys(process.env)) if (/^VALL_.*API_KEY$/.test(k)) delete process.env[k];
+  try {
+    expect(await envMain(["--version"])).toBe(0);
+    expect(await envMain(["help"])).toBe(0);
+    expect(await envMain(["get"])).toBe(2);
+    expect(await envMain(["run"])).toBe(2);
+    expect(await envMain(["get", "X", "-p", "p"])).toBe(4);
+  } finally { process.env = saved; }
+});
+test("sys.exec: exit codes, env passed through, missing program rejects", async () => {
+  const { exec } = await import("../src/core/sys");
+  expect(await exec(["sh", "-c", 'test "$X" = 1 && exit 7'], { ...process.env, X: "1" })).toBe(7);
+  expect(await exec(["sh", "-c", "kill -TERM $$"], process.env)).toBe(143);
+  await expect(exec(["no-such-program-zz"], process.env)).rejects.toBeTruthy();
+});
+test("bundle: vall-env builds to one small file that runs on Node (no Bun APIs)", async () => {
+  const out = `${import.meta.dir}/.tmp-env-${process.pid}.mjs`;
+  const b = Bun.spawnSync(["bun", "build", "src/env-main.ts", "--target=node", "--format=esm", "--minify", "--outfile", out], { cwd: `${import.meta.dir}/..` });
+  expect(b.exitCode).toBe(0);
+  const src = await Bun.file(out).text();
+  expect(src.length).toBeLessThan(40_000);
+  expect(/\bBun\./.test(src)).toBe(false);
+  const n = Bun.spawnSync(["node", out, "get"], { env: { ...process.env, VALL_API_KEY: "", VALL_ENV_API_KEY: "" } });
+  expect(n.exitCode).toBe(2);
+  expect(n.stderr.toString()).toContain("vall-env get KEY");
+  (await import("node:fs")).rmSync(out);
+}, 30_000);

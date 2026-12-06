@@ -22,15 +22,37 @@ Docs: https://vall.fyi/docs/platform/cli
 | `org list`, `org use <handle>` | your orgs; the default org for commands (`--org <handle>` or `VALL_ORG` for one command) |
 | `apps` | every vAll app |
 | `api <app> [METHOD path]` | list an app's operations (from `/openapi.json`), or call one: `-d json\|@file\|-`, `-q k=v`, `-H 'k: v'`, `-o file`, `-i` |
-| `env` | `projects envs ls get set unset export import run whoami` (was the Go `vall-env`) |
+| `env` | `projects envs ls get set unset export import run whoami` (also on its own as `vall-env`, below) |
 | `flags` | `projects list get create set eval stale schedule` (was `vall-flags` / flags.mjs) |
 | `hooks` | `list listen tail replay` (was hooks.mjs) |
 | `pass` | `ls get otp`, decrypted locally with your master password (was pass.js) |
+| `pilot` | `browsers tabs active-tab open reload close activate screenshot text html links forms tables frames click type send workflows run-workflow runs run ask` (was Pilot's `pilot` binary) |
 | `shots` | `<url> [-o file] [options]`, `list` (was shots.mjs) |
 | `tasks` | `projects list my show add move assign comment done` |
 | `update` | replace the binary with the latest release (checksum verified) |
 
 Every command takes `--json` for raw output. Exit codes: 0 ok, 1 error, 2 usage, 4 not signed in / not allowed.
+
+The per-app CLIs (hooks.mjs, shots.mjs, pass.js, flags.mjs / the `vall-flags` npm bin, Pilot's `pilot`, the Go
+`vall-env`) are gone; their commands are all here.
+
+## vall-env (CI and deployments)
+
+`vall-env` is `vall env` on its own, built from the same source (`src/env-main.ts` → `src/apps/env.ts` + `src/core/`):
+
+```sh
+export VALL_ENV_API_KEY=vk_live_…                 # Env → Settings → API keys ("Read only" is enough for run/export/get)
+npx @vall.fyi/env run -p shop -e prod -- node server.js      # one JS file, Node ≥ 18 or Bun, no dependencies
+curl -fsSL https://vall.fyi/install.sh | sh -s -- --env-only # or the compiled binary
+vall-env export -p shop -e prod > .env
+```
+
+With a key it needs no login, no keychain and writes nothing to disk. Without one it falls back to the session `vall login`
+saved. Commands, flags and exit codes are `vall env`'s.
+
+Sizes (0.1.0): `vall-env.mjs` is 12 KB (5 KB gzipped). The compiled `vall-env-<os>-<arch>` binaries are 61–85 MB, about
+the same as `vall`, because `bun build --compile` embeds the whole Bun runtime; the CLI code is a few KB of that. Use the
+JS file where Node or Bun is already installed (most CI images); the binary is for machines without either.
 
 ## Credentials
 
@@ -55,16 +77,16 @@ send an org header or URL is still open with the owner.
 ```sh
 bun install
 bun test test/unit.test.ts
-scripts/build.sh                       # 5 binaries (bun build --compile) → dist/release (+ VERSION, SHA256SUMS, install.sh)
-                                       # and npm packages → dist/npm/*.tgz (packed, not published)
+scripts/build.sh                       # vall + vall-env for 5 platforms (bun build --compile) and vall-env.mjs → dist/release
+                                       # (+ VERSION, SHA256SUMS, install.sh); npm packages → dist/npm/*.tgz (packed, not published)
 bun test/e2e.ts                        # the linux binary against the live platform as the e2e user
 ```
 
 Release (owner): bump `version` in package.json, `scripts/build.sh`, create a GitHub release `v<version>` on
 `vall-fyi/cli` with every file in `dist/release/`, then publish npm (platform packages first):
-`for d in dist/npm/cli-*/ dist/npm/cli/; do (cd "$d" && npm publish --access public); done`. Serve `install.sh` at
+`for d in dist/npm/cli-*/ dist/npm/cli/ dist/npm/env/; do (cd "$d" && npm publish --access public); done`. Serve `install.sh` at
 `https://vall.fyi/install.sh` (copy into vall-home/site).
 
-npm layout: `@vall.fyi/cli` is a tiny Node launcher (`bin/vall.js`, no postinstall) with `optionalDependencies` on
+npm layout: `@vall.fyi/env` is `bin/vall-env.mjs` alone (no dependencies, no binary). `@vall.fyi/cli` is a tiny Node launcher (`bin/vall.js`, no postinstall) with `optionalDependencies` on
 `@vall.fyi/cli-{linux,darwin}-{x64,arm64}` and `@vall.fyi/cli-windows-x64`, each with `os`/`cpu` set so npm installs
 only the matching binary (the esbuild pattern).
