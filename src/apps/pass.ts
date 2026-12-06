@@ -12,7 +12,7 @@ const HELP = `vall pass <command>
   otp "Vault/Item"                    the current 2FA code
 
 The master password is asked for in the terminal (not echoed), or read from VALL_PASS_MASTER_PASSWORD.
-Credentials: \`vall login\`, or VALL_PASS_API_KEY / VALL_API_KEY (a pass:read key from pass.vall.fyi/tokens).`;
+Credentials: \`vall login\`, or VALL_PASS_API_KEY / VALL_API_KEY (a pass:read key from Pass → Settings → API keys).`;
 
 function askPassword() {
   const env = process.env.VALL_PASS_MASTER_PASSWORD;
