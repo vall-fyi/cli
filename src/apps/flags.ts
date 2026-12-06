@@ -10,7 +10,7 @@ const HELP = `vall flags <command> [-p project] [-e env]
   get <key>                             one flag in every environment
   create <key> [--type boolean|string|number|json] [--default v] [--description d]
   set <key> on|off|<value> [--rollout N] [--rollout-by attr] [--note text]
-  eval [key] [-c attr=value …] [--context '{"userId":"u1"}']
+  eval [key] [-c/--ctx attr=value …] [--context '{"userId":"u1"}']
   stale [--days 30]                     flags that serve one value to everyone
   schedule <key> on|off|<value> --at 2026-12-24T09:00:00Z [--note text]
 
@@ -26,7 +26,7 @@ const typed = (s: string, type?: string) => {
 const int = (s: string, what: string) => { const n = Number(s); return Number.isInteger(n) ? n : die(`${what} must be a whole number.`, 2); };
 
 export async function flags(argv: string[]) {
-  const p = parse(argv, { multi: ["c"], alias: { p: "project", e: "env" } });
+  const p = parse(argv, { multi: ["c"], alias: { p: "project", e: "env", ctx: "c" } });
   const [cmd, key, val] = p._;
   if (has(p, "help") || !cmd) return log(HELP);
   const project = str(p, "project") ?? process.env.VALL_FLAGS_PROJECT, envName = str(p, "env") ?? process.env.VALL_FLAGS_ENV ?? "prod";
