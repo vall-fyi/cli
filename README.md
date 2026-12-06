@@ -25,6 +25,7 @@ Docs: https://vall.fyi/docs/platform/cli
 | `env` | `projects envs ls get set unset export import run whoami` (also on its own as `vall-env`, below) |
 | `flags` | `projects list get create set eval stale schedule` (was `vall-flags` / flags.mjs) |
 | `hooks` | `list listen tail replay` (was hooks.mjs) |
+| `links` | `shorten list get pause resume check seal delete stats campaigns export import`, `receipt verify <file>` (offline Ed25519 check of a sealed link) |
 | `pass` | `ls get otp`, decrypted locally with your master password (was pass.js) |
 | `pilot` | `browsers tabs active-tab open reload close activate screenshot text html links forms tables frames click type send workflows run-workflow runs run ask` (was Pilot's `pilot` binary) |
 | `shots` | `<url> [-o file] [options]`, `list` (was shots.mjs) |
