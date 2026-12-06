@@ -7,6 +7,7 @@
   "optionalDependencies": {},
   "engines": { "node": ">=18" },
   "homepage": "https://vall.fyi/docs/platform/cli",
+  "bugs": { "url": "https://github.com/vall-fyi/cli/issues" },
   "repository": { "type": "git", "url": "git+https://github.com/vall-fyi/cli.git" },
   "author": "vAll (https://vall.fyi)",
   "license": "MIT",

@@ -7,6 +7,7 @@
   "files": ["bin/vall-env.mjs", "README.md", "LICENSE"],
   "engines": { "node": ">=18" },
   "homepage": "https://vall.fyi/docs/env/guides/ci",
+  "bugs": { "url": "https://github.com/vall-fyi/cli/issues" },
   "repository": { "type": "git", "url": "git+https://github.com/vall-fyi/cli.git" },
   "author": "vAll (https://vall.fyi)",
   "license": "MIT",

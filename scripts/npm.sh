@@ -19,6 +19,7 @@ for f in "$REL"/vall-{linux,darwin,windows}-*; do
     name: $n, version: $v, description: "The \($t) binary of @vall.fyi/cli. Install @vall.fyi/cli instead.",
     os: [$os], cpu: [$cpu], files: ["bin", "LICENSE"], preferUnplugged: true,
     homepage: "https://vall.fyi/docs/platform/cli", repository: { type: "git", url: "git+https://github.com/vall-fyi/cli.git" },
+    bugs: { url: "https://github.com/vall-fyi/cli/issues" },
     author: "vAll (https://vall.fyi)", license: "MIT" }' > "$d/package.json"
   deps=$(jq --arg n "@vall.fyi/cli-$t" --arg v "$VERSION" '. + {($n): $v}' <<<"$deps")
 done
