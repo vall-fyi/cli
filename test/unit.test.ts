@@ -39,6 +39,12 @@ test("main: pilot help, usage errors → 2 without a network call", async () => 
   expect(await main(["pilot", "open"])).toBe(2);
   expect(await main(["pilot", "nope"])).toBe(2);
   expect(await main(["pilot", "ask", "x", "--mode", "yolo"])).toBe(2);
+  expect(await main(["pilot", "prompt"])).toBe(2);
+  expect(await main(["pilot", "prompt", "save", "x"])).toBe(2);
+  expect(await main(["pilot", "schedule", "add", "--name", "x"])).toBe(2);
+  expect(await main(["pilot", "schedule", "add", "--name", "x", "--cron", "0 9 * * *", "--prompt", "a", "--workflow", "1"])).toBe(2);
+  expect(await main(["pilot", "schedule", "add", "--name", "x", "--cron", "0 9 * * *", "--prompt", "a", "--mode", "approve"])).toBe(2);
+  expect(await main(["pilot", "schedule", "pause"])).toBe(2);
 });
 test("vall-env: the same env command, its own name; usage → 2; no credentials → 4", async () => {
   const { main: envMain } = await import("../src/env-main");

@@ -160,6 +160,10 @@ try {
   ok(pb.code === 0 && Array.isArray(jsonOf(pb.out)), `vall pilot browsers (${pb.code ? pb.err.trim().slice(0, 160) : `${jsonOf(pb.out)?.length} browsers`})`);
   const pw = await vall(["pilot", "workflows"]), pr = await vall(["pilot", "runs"]);
   ok(pw.code === 0 && Array.isArray(jsonOf(pw.out)) && pr.code === 0 && Array.isArray(jsonOf(pr.out)), "vall pilot workflows + runs");
+  const pp = await vall(["pilot", "prompt", "save", "e2e-cli", "Summarize this page"]), pl = await vall(["pilot", "prompts"]);
+  ok(pp.code === 0 && pl.code === 0 && jsonOf(pl.out)?.some((x: any) => x.name === "e2e-cli") && (await vall(["pilot", "prompt", "rm", "e2e-cli"])).code === 0, "vall pilot prompt save / prompts / prompt rm");
+  const ps = await vall(["pilot", "schedules"]), pn = await vall(["pilot", "network"]);
+  ok(ps.code === 0 && Array.isArray(jsonOf(ps.out)) && pn.code === 0 && Array.isArray(jsonOf(pn.out)), "vall pilot schedules + network");
   const pt = await vall(["pilot", "tabs"]);
   ok(pt.code !== 0 && /None of your browsers|Several browsers|BROWSER_OFFLINE|offline/i.test(pt.err) || pt.code === 0, `vall pilot tabs without a connected browser says so (${pt.err.trim().slice(0, 120)})`);
 

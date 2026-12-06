@@ -2,6 +2,7 @@
 import { parse, has, str } from "../core/args";
 import { api, appUrl, errorText, request } from "../core/http";
 import { die, info, log } from "../core/out";
+import { createInterface } from "node:readline/promises";
 
 const HELP = `vall pilot <command> [--browser id] [--tab id] [--frame id]
 
@@ -16,8 +17,16 @@ const HELP = `vall pilot <command> [--browser id] [--tab id] [--frame id]
   send <command.type> [json]       any allow-listed command, e.g. send page.scroll '{"toBottom":true}'
   workflows                        saved workflows (recordings)
   run-workflow <workflow id>       replay on your browser (--tab to retarget)
-  runs | run <run id>              history
-  ask "<task>" [--mode read|approve|auto]   the AI agent (read-only unless --mode)
+  runs | run <run id>              history (a run's answer and every step)
+  console | network [--tab id]     console messages / network requests the browser reported
+  ask "<task>" [--mode read|approve|auto] [--screenshot] [--max-steps N] [--json]
+                                   the AI agent (read-only unless --mode). "/name …" uses a saved prompt.
+                                   In approve mode it asks you here (y/n) when stdin is a terminal.
+  prompts                          your saved prompts
+  prompt save <name> "<text>" | prompt rm <name>
+  schedules                        scheduled runs (vAll Cron jobs)
+  schedule add --name <n> --cron "<expr>" (--prompt "<task>" | --workflow <id>) [--mode read|auto] [--url <start page>] [--tz <zone>]
+  schedule pause|resume|run|rm <schedule id>
 
 --browser is needed when several of your browsers are online.
 Credentials: \`vall login\`, or VALL_PILOT_API_KEY / VALL_API_KEY (a "CLI & API" key from Pilot → Settings → API keys).`;
@@ -93,22 +102,62 @@ export async function pilot(argv: string[]) {
     }
     case "runs": return out((await api("pilot", "GET", "/runs")).data.map((r: any) => ({ id: r.id, kind: r.kind, title: r.title, status: r.status, createdAt: r.createdAt })));
     case "run": return out(await api("pilot", "GET", `/runs/${encodeURIComponent(pos[0] ?? die("vall pilot run <run id>", 2))}`));
+    case "console": case "network": {
+      const q: Record<string, string | number | undefined> = { browserId: str(p, "browser"), limit: num(str(p, "limit"), "--limit") ?? 50 };
+      if (cmd === "network") q.tabId = tabId;
+      return out((await api("pilot", "GET", `/logs/${cmd}`, { query: q })).data);
+    }
     case "ask": {
       const prompt = pos.join(" ") || die('vall pilot ask "<task>"', 2);
       const mode = str(p, "mode") ?? "read";
       if (!["read", "approve", "auto"].includes(mode)) return die("--mode is read, approve or auto.", 2);
-      const { runId } = await api("pilot", "POST", "/agent/run", { body: { browserId: await browser(), tabId, prompt, mode } });
+      const maxSteps = num(str(p, "max-steps"), "--max-steps"), asJson = has(p, "json");
+      const { runId } = await api("pilot", "POST", "/agent/run", { body: { browserId: await browser(), tabId, prompt, mode, maxSteps, attachScreenshot: has(p, "screenshot") } });
+      const tty = !!process.stdin.isTTY && !!process.stderr.isTTY, steps: unknown[] = [];
       for (let since = 0, asked = false; ;) {
         const e = await api("pilot", "GET", "/agent/events", { query: { runId, since } });
         since = e.cursor;
         for (const ev of e.events) {
-          if (ev.type === "tool") info(`${ev.ok ? "✓" : "✗"} ${ev.tool} ${ev.resultSummary ?? ""}`);
-          if (ev.type === "awaiting_approval" && !asked) { asked = true; info(`needs approval in the web UI: ${appUrl("pilot")}/agent?run=${runId}`); }
-          if (ev.type === "done") return out(ev.answer);
+          if (ev.type === "tool") { steps.push({ tool: ev.tool, args: ev.args, ok: ev.ok }); info(`${ev.ok ? "✓" : "✗"} ${ev.tool} ${ev.resultSummary ?? ""}`); }
+          if (ev.type === "awaiting_approval") {
+            const what = (ev.pendingActions ?? []).map((a: any) => `${a.name} ${JSON.stringify(a.args)}`).join(", ");
+            if (tty) {
+              const rl = createInterface({ input: process.stdin, output: process.stderr });
+              const yes = /^y(es)?$/i.test((await rl.question(`Pilot wants to: ${what}\nApprove? [y/N] `)).trim());
+              rl.close();
+              await api("pilot", "POST", "/agent/approve", { body: { runId, approve: yes } });
+            } else if (!asked) { asked = true; info(`needs approval (${what}) in the web UI or the side panel: ${appUrl("pilot")}/agent?run=${runId}`); }
+          }
+          if (ev.type === "done") return out(asJson ? { runId, status: "done", answer: ev.answer, steps, usage: e.usage, model: e.model } : ev.answer);
           if (ev.type === "error") return die(`${ev.code}: ${ev.message}`);
         }
         await new Promise((r) => setTimeout(r, 1000));
       }
+    }
+    case "prompts": return out((await api("pilot", "GET", "/prompts")).data.map((x: any) => ({ name: x.name, text: x.text })));
+    case "prompt": {
+      const [sub, name, ...text] = pos;
+      if (sub === "save") return out(await api("pilot", "POST", "/prompts", { body: { name: name ?? die('vall pilot prompt save <name> "<text>"', 2), text: text.join(" ") || die('vall pilot prompt save <name> "<text>"', 2) } }));
+      if (sub === "rm") return out(await api("pilot", "DELETE", `/prompts/${encodeURIComponent(name ?? die("vall pilot prompt rm <name>", 2))}`));
+      return die("vall pilot prompt save|rm …", 2);
+    }
+    case "schedules": return out((await api("pilot", "GET", "/schedules")).data.map((x: any) => ({ id: x.id, name: x.name, kind: x.kind, schedule: x.schedule, timezone: x.timezone,
+      enabled: x.enabled, lastStatus: x.lastStatus, lastRunId: x.lastRunId })));
+    case "schedule": {
+      const [sub, id] = pos;
+      if (sub === "add") {
+        const name = str(p, "name") ?? die("--name is required.", 2), cron = str(p, "cron") ?? die('--cron "<expr>" is required, e.g. --cron "0 9 * * 1-5".', 2);
+        const wf = str(p, "workflow"), prompt = str(p, "prompt");
+        if (!wf === !prompt) return die("Pass --prompt or --workflow (one of them).", 2);
+        const mode = str(p, "mode") ?? "read";
+        if (!["read", "auto"].includes(mode)) return die("--mode is read or auto (scheduled runs can't wait for approval).", 2);
+        return out(await api("pilot", "POST", "/schedules", { body: { name, schedule: cron, browserId: await browser(), kind: wf ? "workflow" : "agent", prompt, workflowId: wf, mode, startUrl: str(p, "url"), timezone: str(p, "tz") } }));
+      }
+      const sid = encodeURIComponent(id ?? die(`vall pilot schedule ${sub ?? "pause|resume|run|rm"} <schedule id>`, 2));
+      if (sub === "pause" || sub === "resume") return out(await api("pilot", "PATCH", `/schedules/${sid}`, { body: { enabled: sub === "resume" } }));
+      if (sub === "run") return out(await api("pilot", "POST", `/schedules/${sid}/run`));
+      if (sub === "rm") return out(await api("pilot", "DELETE", `/schedules/${sid}`));
+      return die("vall pilot schedule add|pause|resume|run|rm …", 2);
     }
     default: return die(`Unknown command "${cmd}".\n\n${HELP}`, 2);
   }
