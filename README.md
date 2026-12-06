@@ -1,0 +1,70 @@
+# vall
+
+One command line for every vAll app. Each app is a subcommand; `vall api` reaches any app through its documented API.
+
+```sh
+curl -fsSL https://vall.fyi/install.sh | sh      # or: npm i -g @vall.fyi/cli   ·   npx @vall.fyi/cli …
+vall login                                       # opens your browser; approve the code
+vall tasks list -p NTS
+vall env run -- npm start
+vall hooks listen hk_… --forward http://localhost:3000/webhooks
+vall pass get "Work/GitHub"
+vall api contacts GET /contacts -q limit=5       # any app, any documented operation
+```
+
+Docs: https://vall.fyi/docs/platform/cli
+
+## Commands
+
+| | |
+|---|---|
+| `login`, `logout`, `whoami` | sign in through the browser (RFC 8628 device code); who and which org commands act as |
+| `org list`, `org use <handle>` | your orgs; the default org for commands (`--org <handle>` or `VALL_ORG` for one command) |
+| `apps` | every vAll app |
+| `api <app> [METHOD path]` | list an app's operations (from `/openapi.json`), or call one: `-d json\|@file\|-`, `-q k=v`, `-H 'k: v'`, `-o file`, `-i` |
+| `env` | `projects envs ls get set unset export import run whoami` (was the Go `vall-env`) |
+| `flags` | `projects list get create set eval stale schedule` (was `vall-flags` / flags.mjs) |
+| `hooks` | `list listen tail replay` (was hooks.mjs) |
+| `pass` | `ls get otp`, decrypted locally with your master password (was pass.js) |
+| `shots` | `<url> [-o file] [options]`, `list` (was shots.mjs) |
+| `tasks` | `projects list my show add move assign comment done` |
+| `update` | replace the binary with the latest release (checksum verified) |
+
+Every command takes `--json` for raw output. Exit codes: 0 ok, 1 error, 2 usage, 4 not signed in / not allowed.
+
+## Credentials
+
+1. `VALL_<APP>_API_KEY`, then `VALL_API_KEY`: an API key (CI, servers). A key belongs to one org and one app — the app
+   it was created in — so CI that uses several apps sets one `VALL_<APP>_API_KEY` each.
+2. `vall login`: a session for every app and every org you're in. Accounts gives the CLI a session token (`vk_cli_…`,
+   90 days, renewed on use, only ever sent to accounts) and, per org, access tokens (`vk_live_…`, 1 hour) that apps check
+   like API keys, with your live role. The session is kept in the OS keychain (macOS Keychain; Linux Secret Service via
+   `secret-tool`), else in `~/.config/vall/credentials.json` (0600). Access tokens are cached in `tokens.json` (0600).
+   `vall logout` revokes it; so does *Disconnect* in accounts → Settings → Connections.
+
+Config dir: `$VALL_CONFIG_DIR`, else `$XDG_CONFIG_HOME/vall` / `~/.config/vall`, `%APPDATA%\vall` on Windows.
+Other settings: `VALL_<APP>_URL` (an app's base URL), `VALL_ACCOUNTS_URL`, `VALL_KEYRING=0` (no keychain),
+`VALL_NO_BROWSER=1`, `VALL_DOWNLOAD_URL` (release base for `update` and install.sh).
+
+**Org in the URL:** apps' pages moved to `/o/<handle>/…`; their APIs (`/api/v1`) did not. The CLI sends the org through
+the token (API keys and CLI tokens carry exactly one org) and never adds `/o/<handle>`. Whether the CLI should instead
+send an org header or URL is still open with the owner.
+
+## Build and release
+
+```sh
+bun install
+bun test test/unit.test.ts
+scripts/build.sh                       # 5 binaries (bun build --compile) → dist/release (+ VERSION, SHA256SUMS, install.sh)
+                                       # and npm packages → dist/npm/*.tgz (packed, not published)
+bun test/e2e.ts                        # the linux binary against the live platform as the e2e user
+```
+
+Release (owner): bump `version` in package.json, `scripts/build.sh`, create a GitHub release `v<version>` on
+`vall-fyi/cli` with every file in `dist/release/`, then publish npm (platform packages first):
+`for d in dist/npm/cli-*/ dist/npm/cli/; do (cd "$d" && npm publish --access public); done`. Serve `install.sh` at
+`https://vall.fyi/install.sh` (copy into vall-home/site).
+
+npm layout: `@vall.fyi/cli` is a tiny Node launcher (`bin/vall.js`, no postinstall) with `optionalDependencies` on
+`@vall.fyi/cli-{linux,darwin}-{x64,arm64}` and `@vall.fyi/cli-windows-x64`, each with `os`/`cpu` set so npm installs
+only the matching binary (the esbuild pattern).

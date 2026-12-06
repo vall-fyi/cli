@@ -1,0 +1,7 @@
+{
+  "compilerOptions": {
+    "target": "ESNext", "module": "ESNext", "moduleResolution": "bundler", "strict": true,
+    "skipLibCheck": true, "noEmit": true, "types": ["bun"], "allowImportingTsExtensions": true
+  },
+  "include": ["src", "test", "npm/cli/bin"]
+}

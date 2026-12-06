@@ -1,0 +1,72 @@
+#!/usr/bin/env bun
+// vall: one command line for every vAll app. Each app is a subcommand; `vall api` reaches any app through its /openapi.json.
+import { apps, login, logout, org, whoami } from "./commands/account";
+import { apiCmd } from "./commands/api";
+import { update } from "./commands/update";
+import { env } from "./apps/env";
+import { flags } from "./apps/flags";
+import { hooks } from "./apps/hooks";
+import { pass } from "./apps/pass";
+import { shots } from "./apps/shots";
+import { tasks } from "./apps/tasks";
+import { UsageError } from "./core/args";
+import { CliError, info, log } from "./core/out";
+import { VERSION } from "./version";
+
+const HELP = `vall ${VERSION}: one command line for every vAll app
+
+Account
+  login                 sign in through your browser (vall login --no-browser on servers)
+  logout                sign out on this machine
+  whoami                who and which org commands act as
+  org list | use <org>  your organizations; pick the one commands act in
+  apps                  every vAll app
+
+Apps
+  env                   variables into processes, CI and .env files      vall env run -- npm start
+  flags                 feature flags                                    vall flags set new-ui on -p web
+  hooks                 forward live webhooks to localhost               vall hooks listen hk_… --forward http://localhost:3000
+  pass                  read secrets (decrypted locally)                 vall pass get "Work/GitHub"
+  shots                 screenshots and PDFs of pages                    vall shots https://example.com --full
+  tasks                 projects and tasks                               vall tasks list -p NTS
+  api                   any app's API                                    vall api tasks GET /tasks -q status=Review
+
+Other
+  update                install the latest vall
+  version               print the version
+
+Global: --org <handle> (or VALL_ORG) runs one command in another org; --json prints raw JSON.
+CI and servers: VALL_API_KEY (or VALL_<APP>_API_KEY), an API key from the app's settings; it belongs to one org and app.
+Docs: https://vall.fyi/docs/platform/cli`;
+
+const COMMANDS: Record<string, (argv: string[]) => Promise<unknown>> = {
+  login, logout: () => logout(), whoami, org, orgs: (a) => org(["list", ...a]), apps, api: apiCmd, update,
+  env, flags, hooks, pass, shots, tasks,
+  version: async () => log(VERSION), help: async () => log(HELP),
+};
+
+export async function main(argv: string[]) {
+  // --org works anywhere on the line, for every command
+  const i = argv.findIndex((a) => a === "--org" || a.startsWith("--org="));
+  if (i >= 0 && argv[0] !== "login") {
+    const v = argv[i]!.includes("=") ? argv[i]!.split("=")[1] : argv[i + 1];
+    if (!v) { info("--org needs a handle"); return 2; }
+    process.env.VALL_ORG = v;
+    argv = [...argv.slice(0, i), ...argv.slice(i + (argv[i]!.includes("=") ? 1 : 2))];
+  }
+  const [cmd, ...rest] = argv;
+  if (!cmd || cmd === "-h" || cmd === "--help") { log(HELP); return 0; }
+  if (cmd === "-v" || cmd === "--version") { log(VERSION); return 0; }
+  const run = COMMANDS[cmd];
+  if (!run) { info(`vall: unknown command "${cmd}". Other apps: vall api ${cmd} (vall help lists commands).`); return 2; }
+  try {
+    await run(rest);
+    return typeof process.exitCode === "number" ? process.exitCode : 0;
+  } catch (e) {
+    if (e instanceof CliError) { info(`vall: ${e.message}`); return e.code; }
+    if (e instanceof UsageError) { info(`vall: ${e.message}`); return 2; }
+    throw e;
+  }
+}
+
+if (import.meta.main) process.exit(await main(process.argv.slice(2)));

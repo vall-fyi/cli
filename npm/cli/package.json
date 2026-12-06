@@ -1,0 +1,14 @@
+{
+  "name": "@vall.fyi/cli",
+  "version": "0.0.0",
+  "description": "vall: one command line for every vAll app (env, flags, hooks, pass, shots, tasks, and any app's API).",
+  "bin": { "vall": "bin/vall.js" },
+  "files": ["bin/vall.js", "README.md", "LICENSE"],
+  "optionalDependencies": {},
+  "engines": { "node": ">=18" },
+  "homepage": "https://vall.fyi/docs/platform/cli",
+  "repository": { "type": "git", "url": "git+https://github.com/vall-fyi/cli.git" },
+  "author": "vAll (https://vall.fyi)",
+  "license": "MIT",
+  "keywords": ["vall", "cli", "webhooks", "env", "feature-flags", "secrets"]
+}

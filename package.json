@@ -1,0 +1,17 @@
+{
+  "name": "vall-cli",
+  "private": true,
+  "version": "0.1.0",
+  "type": "module",
+  "description": "vall: one command line for every vAll app (source of @vall.fyi/cli)",
+  "scripts": {
+    "dev": "bun src/main.ts",
+    "test": "bun test test/unit.test.ts",
+    "typecheck": "tsc --noEmit -p .",
+    "build": "scripts/build.sh"
+  },
+  "devDependencies": {
+    "@types/bun": "^1.4.5",
+    "typescript": "^7.0.2"
+  }
+}
