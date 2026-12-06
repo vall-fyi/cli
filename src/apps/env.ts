@@ -28,6 +28,7 @@ const help = (prog: string) => `${prog} <command> [-p project] [-e env]
   required [add KEY [--envs a,b] | rm KEY]   the project's required keys
   init [-p project] [-e env]        write .vall-env.json here (asks when -p is left out)
   whoami                            the credential's kind, scopes and limits
+  --reason "…"                      for get, ls -v, export, run in an environment that asks why secrets are read
 
 Project and env, highest first: -p/-e, VALL_ENV_PROJECT / VALL_ENV_ENV, .vall-env.json ({"project": "…", "env": "…"})
 in this or a parent directory. Env defaults to dev.
@@ -85,7 +86,7 @@ export async function env(argv: string[], prog = "vall env") {
     const w = key && !has(p, "no-cache") ? { url: appUrl("env"), project: needProject(), env: envName, key } : null;
     const offline = (why: string) => { const c = w && cache.read(w); if (!c) return null; info(`${prog}: ${why}; using cached values from ${cache.ago(c.age)} ago`); return c.vars; };
     let res: Response;
-    try { res = await request("env", "GET", envPath("/vars"), { query: { values: 1 } }); }
+    try { res = await request("env", "GET", envPath("/vars"), { query: { values: 1, reason: str(p, "reason") } }); }
     catch (e) { if (e instanceof Unreachable) { const c = offline(e.message); if (c) return c; } throw e; }
     if (!res.ok) {
       if (w && [401, 403, 404].includes(res.status)) cache.wipe(w); // revoked or no access: don't keep serving old secrets
@@ -113,14 +114,14 @@ export async function env(argv: string[], prog = "vall env") {
       return has(p, "json") ? log(JSON.stringify(es, null, 2)) : table(es.map((e) => [e.slug, e.protected ? "protected" : ""]));
     }
     case "ls": {
-      const vs = list<Var>(await api("env", "GET", envPath("/vars"), { query: { values: has(p, "values") ? 1 : undefined } }));
+      const vs = list<Var>(await api("env", "GET", envPath("/vars"), { query: { values: has(p, "values") ? 1 : undefined, reason: has(p, "values") ? str(p, "reason") : undefined } }));
       if (has(p, "json")) return log(JSON.stringify(vs, null, 2));
       if (has(p, "values")) return table(vs.map((v) => [v.key, v.secret ? "secret" : "config", `v${v.version}`, v.value ?? ""]));
       return table(vs.map((v) => [v.key, v.secret ? "secret" : v.value ?? "config", `v${v.version}`]));
     }
     case "get": {
       if (args.length !== 1) return die(`${prog} get KEY`, 2);
-      const v = await api<Var>("env", "GET", envPath(`/vars/${enc(args[0]!)}`));
+      const v = await api<Var>("env", "GET", envPath(`/vars/${enc(args[0]!)}`), { query: { reason: str(p, "reason") } });
       if (v.value === null || v.value === undefined) return die(`${args[0]}: value not readable with this credential.`);
       return log(v.value);
     }
