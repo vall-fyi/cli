@@ -1,6 +1,6 @@
 // Calls to an app's documented API (/api/v1, listed in its /openapi.json) with the right bearer.
 import { bearer, envKey } from "./auth";
-import { die } from "./out";
+import { CliError, die } from "./out";
 import { VERSION } from "../version";
 
 export const appUrl = (app: string) =>
@@ -11,6 +11,8 @@ export const apiPath = (p: string) => {
   const x = p.startsWith("/") ? p : `/${p}`;
   return /^\/(api\/|openapi\.json|\.well-known\/|healthz)/.test(x) ? x : `/api/v1${x}`;
 };
+/** The app couldn't be reached at all (DNS, refused, timeout): vall-env run falls back to its offline cache on this. */
+export class Unreachable extends CliError {}
 export type Req = { query?: Record<string, string | number | boolean | undefined | null>; body?: unknown; headers?: Record<string, string>; raw?: BodyInit; signal?: AbortSignal };
 
 export async function request(app: string, method: string, path: string, o: Req = {}): Promise<Response> {
@@ -22,7 +24,7 @@ export async function request(app: string, method: string, path: string, o: Req 
     let body: BodyInit | undefined = o.raw;
     if (o.body !== undefined) { body = JSON.stringify(o.body); headers["content-type"] ??= "application/json"; }
     try { return { res: await fetch(url, { method, headers, body, signal: o.signal, redirect: "manual" }), via: b.via }; }
-    catch (e) { return die(`Can't reach ${url.origin}: ${(e as Error).message}`); }
+    catch (e) { throw new Unreachable(`Can't reach ${url.origin}: ${(e as Error).message}`); }
   };
   let { res, via } = await send(false);
   // A cached access token can be revoked (signed out elsewhere, org left): get a fresh one once.

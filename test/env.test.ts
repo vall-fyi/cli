@@ -1,0 +1,94 @@
+// vall-env against a stand-in Env API (no network): offline cache, set from stdin, export formats and -o, vall-keys messages.
+import { afterAll, expect, test } from "bun:test";
+import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+
+const T = `${import.meta.dir}/.tmp-envtest-${process.pid}`;
+rmSync(T, { recursive: true, force: true }); mkdirSync(`${T}/repo/.git`, { recursive: true });
+let mode: "ok" | "503" | "403" = "ok";
+const puts: { path: string; body: any }[] = [];
+let srv = Bun.serve({ port: 0, fetch: route });
+let URL_ = `http://127.0.0.1:${srv.port}`;
+async function route(req: Request) {
+  const u = new URL(req.url), j = (x: unknown, s = 200) => Response.json(x, { status: s });
+  if (mode === "503") return new Response("down", { status: 503 });
+  if (mode === "403") return j({ error: "forbidden: revoked" }, 403);
+  if (u.pathname === "/api/v1/projects") return j([{ slug: "vall-keys", name: "vAll provider keys", system: true }, { slug: "p", name: "P" }]);
+  if (u.pathname === "/api/v1/projects/p/envs/dev/vars") return j([{ key: "A", secret: true, value: u.searchParams.get("values") ? "it's 1" : undefined, version: 1 }, { key: "B", secret: false, value: "x\"y", version: 2 }]);
+  if (u.pathname === "/api/v1/projects/p/envs/dev/validate") return j({ ok: false, required: ["A", "C"], missing: ["C"] });
+  if (req.method === "PUT") { puts.push({ path: u.pathname, body: await req.json() }); return j({ version: 3 }); }
+  return j({ error: "not found" }, 404);
+}
+const env = { ...process.env, HOME: T, VALL_CONFIG_DIR: `${T}/cfg`, VALL_ENV_CACHE_DIR: `${T}/cache`, VALL_ENV_API_KEY: "vk_live_test", VALL_API_KEY: "", VALL_ENV_PROJECT: "p", VALL_ENV_ENV: "dev", VALL_KEYRING: "0" };
+async function venv(args: string[], o: { stdin?: string; extra?: Record<string, string>; cwd?: string } = {}) {
+  const p = Bun.spawn(["bun", `${import.meta.dir}/../src/env-main.ts`, ...args], { cwd: o.cwd ?? T, env: { ...env, VALL_ENV_URL: URL_, ...o.extra }, stdin: o.stdin !== undefined ? new Blob([o.stdin]) : "ignore", stdout: "pipe", stderr: "pipe" });
+  const [out, err, code] = await Promise.all([new Response(p.stdout).text(), new Response(p.stderr).text(), p.exited]);
+  return { out, err, code };
+}
+const echoA = ["run", "--", "sh", "-c", "printf %s \"$A\""];
+afterAll(() => { srv.stop(true); rmSync(T, { recursive: true, force: true }); });
+
+test("offline cache: written after a fetch, used on 5xx and when unreachable, wiped on 403, off with TTL 0", async () => {
+  let r = await venv(echoA);
+  expect(r.code).toBe(0); expect(r.out).toBe("it's 1");
+  const files = readdirSync(`${T}/cache`);
+  expect(files.length).toBe(1);
+  expect(readFileSync(`${T}/cache/${files[0]}`).includes(Buffer.from("it's 1"))).toBe(false); // encrypted
+  mode = "503";
+  r = await venv(echoA);
+  expect(r.code).toBe(0); expect(r.out).toBe("it's 1"); expect(r.err).toContain("using cached values");
+  expect((await venv(["--no-cache", ...echoA])).code).not.toBe(0);
+  expect((await venv(echoA, { extra: { VALL_ENV_API_KEY: "vk_live_other" } })).code).not.toBe(0); // another key can't open it
+  mode = "ok"; srv.stop(true); // unreachable
+  r = await venv(echoA);
+  expect(r.code).toBe(0); expect(r.out).toBe("it's 1"); expect(r.err).toMatch(/Can't reach.*using cached values/);
+  expect((await venv(echoA, { extra: { VALL_ENV_CACHE_TTL: "0" } })).code).not.toBe(0);
+  srv = Bun.serve({ port: 0, fetch: route }); URL_ = `http://127.0.0.1:${srv.port}`;
+  r = await venv(echoA); // new URL: its own cache file
+  mode = "403";
+  expect((await venv(echoA)).code).toBe(4);
+  mode = "ok"; srv.stop(true);
+  r = await venv(echoA);
+  expect(r.code).not.toBe(0); // wiped on 403: nothing to fall back to
+  srv = Bun.serve({ port: 0, fetch: route }); URL_ = `http://127.0.0.1:${srv.port}`;
+}, 30_000);
+
+test("set KEY reads the value from stdin (one trailing newline dropped); bare KEY with others is refused", async () => {
+  expect((await venv(["set", "S"], { stdin: "s3 cr=et\n" })).code).toBe(0);
+  expect(puts.at(-1)).toEqual({ path: "/api/v1/projects/p/envs/dev/vars/S", body: { secret: true, value: "s3 cr=et" } });
+  expect((await venv(["set", "S", "T=1"])).code).toBe(2);
+});
+
+test("export: dotenv, shell, json, example; -o writes 0600, refuses to replace, adds to .gitignore", async () => {
+  expect((await venv(["export"])).out).toBe(`A="it's 1"\nB="x\\"y"\n`);
+  const sh = (await venv(["export", "-f", "shell"])).out;
+  expect(sh).toBe(`export A='it'\\''s 1'\nexport B='x"y'\n`);
+  const p = Bun.spawnSync(["sh", "-c", `${sh}\nprintf '%s|%s' "$A" "$B"`]);
+  expect(p.stdout.toString()).toBe(`it's 1|x"y`);
+  expect(JSON.parse((await venv(["export", "--format=json"])).out)).toEqual({ A: "it's 1", B: 'x"y' });
+  expect((await venv(["export", "-f", "example"])).out).toBe("A=\nB=\nC=\n");
+  let r = await venv(["export", "-o", "sub/.env.local"], { cwd: `${T}/repo` });
+  expect(r.code).not.toBe(0); // no sub/ dir
+  mkdirSync(`${T}/repo/sub`);
+  r = await venv(["export", "-o", "sub/.env.local"], { cwd: `${T}/repo` });
+  expect(r.code).toBe(0);
+  expect(readFileSync(`${T}/repo/.gitignore`, "utf8")).toBe("/sub/.env.local\n");
+  expect((Bun.spawnSync(["stat", "-c", "%a", `${T}/repo/sub/.env.local`]).stdout.toString().trim())).toBe("600");
+  expect((await venv(["export", "-o", "sub/.env.local"], { cwd: `${T}/repo` })).code).toBe(2);
+  expect((await venv(["export", "-o", "sub/.env.local", "--force"], { cwd: `${T}/repo` })).code).toBe(0);
+  expect(readFileSync(`${T}/repo/.gitignore`, "utf8")).toBe("/sub/.env.local\n"); // once
+});
+
+test("ls -v, validate exit code, init, projects marks vall-keys, managed commands explain themselves", async () => {
+  expect((await venv(["ls", "-v"])).out).toMatch(/^A\s+secret\s+v1\s+it's 1$/m);
+  const v = await venv(["validate"]);
+  expect(v.code).toBe(1); expect(v.err).toContain("lacks 1 required key: C");
+  expect((await venv(["init", "-p", "p", "-e", "staging"], { cwd: `${T}/repo` })).code).toBe(0);
+  expect(JSON.parse(readFileSync(`${T}/repo/.vall-env.json`, "utf8"))).toEqual({ project: "p", env: "staging" });
+  expect((await venv(["init", "-p", "p"], { cwd: `${T}/repo` })).code).toBe(2);
+  expect((await venv(["projects"])).out).toMatch(/^vall-keys\s+vAll provider keys\s+system \(managed by vAll\)$/m);
+  const n = puts.length;
+  const i = await venv(["import", "-p", "vall-keys", "-e", "frame", "-"], { stdin: "X=1\n" });
+  expect(i.code).toBe(4); expect(i.err).toContain("vall-keys is managed by vAll"); expect(i.err).toContain("Settings → Providers");
+  expect(puts.length).toBe(n);
+  expect(existsSync(`${T}/cfg/config.json`)).toBe(false);
+});

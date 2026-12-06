@@ -22,7 +22,7 @@ Docs: https://vall.fyi/docs/platform/cli
 | `org list`, `org use <handle>` | your orgs; the default org for commands (`--org <handle>` or `VALL_ORG` for one command) |
 | `apps` | every vAll app |
 | `api <app> [METHOD path]` | list an app's operations (from `/openapi.json`), or call one: `-d json\|@file\|-`, `-q k=v`, `-H 'k: v'`, `-o file`, `-i` |
-| `env` | `projects envs ls get set unset export import run whoami` (also on its own as `vall-env`, below) |
+| `env` | `projects envs ls get set unset export import run validate compare required init whoami` (also on its own as `vall-env`, below) |
 | `flags` | `projects list get create set eval stale schedule` (was `vall-flags` / flags.mjs) |
 | `hooks` | `list listen tail replay` (was hooks.mjs) |
 | `links` | `shorten list get pause resume check seal delete stats campaigns export import`, `receipt verify <file>` (offline Ed25519 check of a sealed link) |
@@ -48,10 +48,19 @@ curl -fsSL https://vall.fyi/install.sh | sh -s -- --env-only # or the compiled b
 vall-env export -p shop -e prod > .env
 ```
 
-With a key it needs no login, no keychain and writes nothing to disk. Without one it falls back to the session `vall login`
-saved. Commands, flags and exit codes are `vall env`'s.
+With a key it needs no login and no keychain; the only thing it writes is the offline cache. Without one it falls back to the
+session `vall login` saved. Commands, flags and exit codes are `vall env`'s.
 
-Sizes (0.1.0): `vall-env.mjs` is 12 KB (5 KB gzipped). The compiled `vall-env-<os>-<arch>` binaries are 61–85 MB, about
+Offline cache (from the legacy envs CLI): with an API key, `run` and `export` save an AES-256-GCM copy of the values after
+each fetch (`src/apps/env-cache.ts`; file key derived from the API key, bound to URL + project + env; OS cache dir or
+`VALL_ENV_CACHE_DIR`). When Env can't be reached (network error or 5xx) they use it if it is younger than `VALL_ENV_CACHE_TTL`
+(default `72h`, `0` = off) and say so on stderr; a 401/403/404 deletes it. `--no-cache` skips it for one call. Sessions
+(`vall login`) get no cache: their access token changes hourly.
+
+`vall-keys` (the org's provider keys for vAll apps) is listed as `system (managed by vAll)`; commands the API refuses there
+(import, required keys) stop with an explanation instead of a bare 403.
+
+Sizes (0.1.0): `vall-env.mjs` is 21 KB (8.5 KB gzipped; 12 KB before the parity ports). The compiled `vall-env-<os>-<arch>` binaries are 61–85 MB, about
 the same as `vall`, because `bun build --compile` embeds the whole Bun runtime; the CLI code is a few KB of that. Use the
 JS file where Node or Bun is already installed (most CI images); the binary is for machines without either.
 

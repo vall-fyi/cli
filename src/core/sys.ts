@@ -40,6 +40,36 @@ export async function readText(path: string): Promise<string> {
   return Buffer.concat(chunks).toString("utf8");
 }
 
+/** Asks on the terminal without echoing (a secret value): stderr gets the label, stdin is read in raw mode until Enter.
+ *  Ctrl-C aborts (exit 130). */
+export function promptHidden(label: string): Promise<string> {
+  return new Promise((resolve) => {
+    const tin = process.stdin as NodeJS.ReadStream;
+    process.stderr.write(label);
+    tin.setRawMode?.(true); tin.resume(); tin.setEncoding("utf8");
+    let v = "";
+    const done = (ok: boolean) => { tin.setRawMode?.(false); tin.pause(); tin.off("data", on); process.stderr.write("\n"); if (ok) resolve(v); else process.exit(130); };
+    const on = (s: string) => {
+      for (const ch of s) {
+        if (ch === "\r" || ch === "\n") return done(true);
+        if (ch === "\u0003" || ch === "\u0004") return done(ch === "\u0004" && v.length > 0);
+        if (ch === "\u007f" || ch === "\b") v = v.slice(0, -1); else if (ch >= " ") v += ch;
+      }
+    };
+    tin.on("data", on);
+  });
+}
+/** A line typed on the terminal (echoed), for menus. */
+export function promptLine(label: string): Promise<string> {
+  return new Promise((resolve) => {
+    process.stderr.write(label);
+    const tin = process.stdin; tin.resume(); tin.setEncoding("utf8");
+    let v = "";
+    const on = (s: string) => { v += s; const i = v.indexOf("\n"); if (i >= 0) { tin.off("data", on); tin.pause(); resolve(v.slice(0, i).trim()); } };
+    tin.on("data", on);
+  });
+}
+
 /** Runs a command with stdio inherited, forwarding Ctrl-C / SIGTERM; resolves to its exit code (128+n for a signal). */
 export function exec(cmd: string[], env: Record<string, string | undefined>): Promise<number> {
   return new Promise((resolve, reject) => {

@@ -6,7 +6,7 @@
   "description": "vall: one command line for every vAll app (source of @vall.fyi/cli)",
   "scripts": {
     "dev": "bun src/main.ts",
-    "test": "bun test test/unit.test.ts test/links.test.ts",
+    "test": "bun test test/unit.test.ts test/links.test.ts test/env.test.ts",
     "typecheck": "tsc --noEmit -p .",
     "build": "scripts/build.sh"
   },

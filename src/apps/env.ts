@@ -1,32 +1,44 @@
-// vall env: variables from vAll Env into processes, CI and .env files. Ported from the Go vall-env CLI (vall-public/env-cli).
-import { existsSync, readFileSync } from "node:fs";
-import { dirname, join, resolve } from "node:path";
+// vall env: variables from vAll Env into processes, CI and .env files. Ported from the Go vall-env CLI (vall-public/env-cli) and
+// the legacy envs CLI (offline cache, hidden prompt, export formats).
+import { existsSync, readFileSync, writeFileSync, appendFileSync } from "node:fs";
+import { dirname, join, relative, resolve } from "node:path";
 import { parse, has, str } from "../core/args";
-import { api } from "../core/http";
-import { die, log, table } from "../core/out";
-import { exec, readText } from "../core/sys";
+import { api, appUrl, errorText, request, Unreachable } from "../core/http";
+import { envKey } from "../core/auth";
+import { CliError, die, info, log, table } from "../core/out";
+import { exec, promptHidden, promptLine, readText, run } from "../core/sys";
+import * as cache from "./env-cache";
 
 const help = (prog: string) => `${prog} <command> [-p project] [-e env]
 
-  projects                          list projects
+  projects                          list projects (vall-keys: the org's provider keys, marked system)
   envs                              the project's environments
-  ls                                variables (secret values hidden)
+  ls [-v]                           variables (-v/--values: with secret values, audited)
   get KEY                           print one value
   set KEY=VALUE …                   create or update (secret; --config for plain config)
+  set KEY                           the value from a hidden prompt, or stdin when piped (keeps it out of shell history)
   set --generate N KEY              the server picks a random value (never shown)
   unset KEY …                       delete variables
-  export                            the environment as a .env file
+  export [-f FORMAT] [-o FILE]      the environment as dotenv (default), shell (eval "$(…)"), json, or example (keys only);
+                                    -o writes FILE (0600; --force to replace) and adds it to .gitignore in a git repo
   import FILE                       import a .env file (- for stdin; --config imports as config)
-  run -- CMD [ARGS …]               run a command with the variables injected
+  run [--no-cache] -- CMD [ARGS …]  run a command with the variables injected
+  validate                          required keys this environment lacks (exit 1 if any)
+  compare [ENV …]                   which keys each environment has and whether values match (never shows values)
+  required [add KEY [--envs a,b] | rm KEY]   the project's required keys
+  init [-p project] [-e env]        write .vall-env.json here (asks when -p is left out)
   whoami                            the credential's kind, scopes and limits
 
 Project and env, highest first: -p/-e, VALL_ENV_PROJECT / VALL_ENV_ENV, .vall-env.json ({"project": "…", "env": "…"})
 in this or a parent directory. Env defaults to dev.
-Credentials: VALL_ENV_API_KEY or VALL_API_KEY (an API key from Env → Settings → API keys; CI, servers), else \`vall login\`.`;
+Credentials: VALL_ENV_API_KEY or VALL_API_KEY (an API key from Env → Settings → API keys; CI, servers), else \`vall login\`.
+Offline: with an API key, run and export keep an encrypted copy of the values and use it when Env can't be reached
+(VALL_ENV_CACHE_TTL, default 72h, 0 = off; VALL_ENV_CACHE_DIR; --no-cache).`;
 
 type Var = { key: string; secret: boolean; value: string | null; version: number };
 const enc = encodeURIComponent;
 const list = <T>(x: any): T[] => (Array.isArray(x) ? x : x?.data ?? []);
+const SYSTEM = "vall-keys";
 function repoFile(): { project?: string; env?: string } {
   for (let d = resolve("."); ; d = dirname(d)) {
     const f = join(d, ".vall-env.json");
@@ -35,11 +47,23 @@ function repoFile(): { project?: string; env?: string } {
   }
 }
 const quote = (v: string) => `"${v.replace(/\\/g, "\\\\").replace(/"/g, '\\"').replace(/\n/g, "\\n")}"`;
+const shq = (v: string) => `'${v.replace(/'/g, "'\\''")}'`;
+/** FILE goes into the repo's .gitignore unless git already ignores it. */
+function gitignore(file: string) {
+  let root = dirname(resolve(file));
+  while (!existsSync(join(root, ".git"))) { if (dirname(root) === root) return; root = dirname(root); }
+  if (run(["git", "-C", root, "check-ignore", "-q", resolve(file)]).ok) return;
+  const rel = "/" + relative(root, resolve(file)).split("\\").join("/"), gi = join(root, ".gitignore");
+  const cur = existsSync(gi) ? readFileSync(gi, "utf8") : "";
+  if (cur.split(/\r?\n/).some((l) => l.trim() === rel || l.trim() === rel.slice(1))) return;
+  appendFileSync(gi, `${cur && !cur.endsWith("\n") ? "\n" : ""}${rel}\n`);
+  info(`Added ${rel} to ${relative(".", gi) || ".gitignore"}`);
+}
 
 /** `vall env …`; also the whole of `vall-env` (src/env-main.ts), which passes prog = "vall-env". */
 export async function env(argv: string[], prog = "vall env") {
   const HELP = help(prog);
-  const p = parse(argv, { bool: ["config"], alias: { p: "project", e: "env" } });
+  const p = parse(argv, { bool: ["config", "values", "force", "no-cache", "no-gitignore"], alias: { p: "project", e: "env", v: "values", f: "format", o: "out" } });
   const [cmd, ...args] = p._;
   if (has(p, "help") || (!cmd && !p.rest)) return log(HELP);
   const file = repoFile();
@@ -47,9 +71,30 @@ export async function env(argv: string[], prog = "vall env") {
   const envName = str(p, "env") ?? process.env.VALL_ENV_ENV ?? file.env ?? "dev";
   const needProject = () => project ?? die('No project: pass -p, set VALL_ENV_PROJECT, or add "project" to .vall-env.json.', 2);
   const envPath = (suffix: string) => `/projects/${enc(needProject())}/envs/${enc(envName)}${suffix}`;
+  // vall-keys (the org's provider keys for vAll apps) is managed by vAll: say so instead of showing a bare 403.
+  const managed = (what: string) => die(`${SYSTEM} is managed by vAll (the org's provider keys for vAll apps, one environment per app): ${what}. `
+    + `Set or remove single keys (\`${prog} set|unset -p ${SYSTEM} -e <app> KEY\`), or use the app's Settings → Providers.`, 4);
+  const sys = async <T>(f: () => Promise<T>): Promise<T> => {
+    try { return await f(); } catch (e) {
+      if (project === SYSTEM && e instanceof CliError && /managed by vAll/.test(e.message)) return managed(e.message.replace(/^.*managed by vAll: /, ""));
+      throw e;
+    }
+  };
   const values = async () => {
+    const key = envKey("env");
+    const w = key && !has(p, "no-cache") ? { url: appUrl("env"), project: needProject(), env: envName, key } : null;
+    const offline = (why: string) => { const c = w && cache.read(w); if (!c) return null; info(`${prog}: ${why}; using cached values from ${cache.ago(c.age)} ago`); return c.vars; };
+    let res: Response;
+    try { res = await request("env", "GET", envPath("/vars"), { query: { values: 1 } }); }
+    catch (e) { if (e instanceof Unreachable) { const c = offline(e.message); if (c) return c; } throw e; }
+    if (!res.ok) {
+      if (w && [401, 403, 404].includes(res.status)) cache.wipe(w); // revoked or no access: don't keep serving old secrets
+      if (res.status >= 500) { const c = offline(`env: HTTP ${res.status}`); if (c) return c; }
+      return die(await errorText("env", res), res.status === 401 || res.status === 403 ? 4 : 1);
+    }
     const m: Record<string, string> = {};
-    for (const v of list<Var>(await api("env", "GET", envPath("/vars"), { query: { values: 1 } }))) if (v.value !== null && v.value !== undefined) m[v.key] = v.value;
+    for (const v of list<Var>(await res.json())) if (v.value !== null && v.value !== undefined) m[v.key] = v.value;
+    if (w) cache.write(w, m);
     return m;
   };
   switch (cmd ?? "run") {
@@ -60,16 +105,17 @@ export async function env(argv: string[], prog = "vall env") {
       return log(`${w.actor}\nkind:    ${w.kind}\nscopes:  ${sc.join(", ")}\nproject: ${w.project || "*"}\nenv:     ${w.env || "*"}`);
     }
     case "projects": {
-      const ps = list<{ slug: string; name: string }>(await api("env", "GET", "/projects"));
-      return has(p, "json") ? log(JSON.stringify(ps, null, 2)) : table(ps.map((x) => [x.slug, x.name]));
+      const ps = list<{ slug: string; name: string; system?: boolean }>(await api("env", "GET", "/projects"));
+      return has(p, "json") ? log(JSON.stringify(ps, null, 2)) : table(ps.map((x) => [x.slug, x.name, x.system ? "system (managed by vAll)" : ""]));
     }
     case "envs": {
       const es = list<{ slug: string; protected: boolean }>(await api("env", "GET", `/projects/${enc(needProject())}/envs`));
       return has(p, "json") ? log(JSON.stringify(es, null, 2)) : table(es.map((e) => [e.slug, e.protected ? "protected" : ""]));
     }
     case "ls": {
-      const vs = list<Var>(await api("env", "GET", envPath("/vars")));
+      const vs = list<Var>(await api("env", "GET", envPath("/vars"), { query: { values: has(p, "values") ? 1 : undefined } }));
       if (has(p, "json")) return log(JSON.stringify(vs, null, 2));
+      if (has(p, "values")) return table(vs.map((v) => [v.key, v.secret ? "secret" : "config", `v${v.version}`, v.value ?? ""]));
       return table(vs.map((v) => [v.key, v.secret ? "secret" : v.value ?? "config", `v${v.version}`]));
     }
     case "get": {
@@ -79,39 +125,109 @@ export async function env(argv: string[], prog = "vall env") {
       return log(v.value);
     }
     case "set": {
-      if (!args.length) return die(`${prog} set KEY=VALUE … | ${prog} set --generate N KEY`, 2);
+      if (!args.length) return die(`${prog} set KEY=VALUE … | ${prog} set KEY (prompt or stdin) | ${prog} set --generate N KEY`, 2);
       const gen = Number(str(p, "generate") ?? 0);
+      const bare = args.filter((a) => !a.includes("="));
+      if (!gen && bare.length && args.length > 1) return die(`${bare[0]}: expected KEY=VALUE (a bare KEY reads its value from a prompt or stdin, one at a time)`, 2);
       for (const a of args) {
         const i = a.indexOf("="), body: Record<string, unknown> = { secret: !has(p, "config") };
         if (gen > 0 && i >= 0) return die("--generate takes KEY, not KEY=VALUE", 2);
-        if (gen > 0) body.generate = gen; else if (i < 0) return die(`${a}: expected KEY=VALUE`, 2); else body.value = a.slice(i + 1);
+        if (gen > 0) body.generate = gen;
+        else if (i >= 0) body.value = a.slice(i + 1);
+        else if (process.stdin.isTTY) body.value = await promptHidden(`${a} (hidden): `);
+        else body.value = (await readText("-")).replace(/\r?\n$/, "");
         const key = i < 0 ? a : a.slice(0, i);
-        const r = await api("env", "PUT", envPath(`/vars/${enc(key)}`), { body });
+        const r = await sys(() => api("env", "PUT", envPath(`/vars/${enc(key)}`), { body }));
         log(`${key} set (v${r.version})`);
       }
       return;
     }
     case "unset": {
       if (!args.length) return die(`${prog} unset KEY …`, 2);
-      for (const k of args) { await api("env", "DELETE", envPath(`/vars/${enc(k)}`)); log(`${k} deleted`); }
+      for (const k of args) { await sys(() => api("env", "DELETE", envPath(`/vars/${enc(k)}`))); log(`${k} deleted`); }
       return;
     }
     case "export": {
-      const m = await values();
-      for (const k of Object.keys(m).sort()) log(`${k}=${quote(m[k]!)}`);
-      return;
+      const fmt = str(p, "format") ?? "dotenv", out = str(p, "out");
+      if (!["dotenv", "shell", "json", "example"].includes(fmt)) return die(`--format: dotenv, shell, json or example`, 2);
+      if (out && existsSync(out) && !has(p, "force")) return die(`${out} exists: pass --force to replace it.`, 2);
+      let text: string;
+      if (fmt === "example") { // keys only: no secret read needed
+        const [vs, chk] = await Promise.all([api<any>("env", "GET", envPath("/vars")), api<{ required: string[] }>("env", "GET", envPath("/validate")).catch(() => ({ required: [] }))]);
+        text = [...new Set([...list<Var>(vs).map((v) => v.key), ...(chk.required ?? [])])].sort().map((k) => `${k}=\n`).join("");
+      } else {
+        const m = await values(), ks = Object.keys(m).sort();
+        text = fmt === "json" ? JSON.stringify(Object.fromEntries(ks.map((k) => [k, m[k]])), null, 2) + "\n"
+          : ks.map((k) => (fmt === "shell" ? `export ${k}=${shq(m[k]!)}` : `${k}=${quote(m[k]!)}`) + "\n").join("");
+      }
+      if (!out) return void process.stdout.write(text);
+      writeFileSync(out, text, { mode: 0o600 });
+      if (!has(p, "no-gitignore") && fmt !== "example") gitignore(out);
+      return info(`Wrote ${out}`);
     }
     case "import": {
       if (args.length !== 1) return die(`${prog} import FILE (- for stdin)`, 2);
+      if (project === SYSTEM) return managed("a .env file can't be imported into it");
       const src = await readText(args[0]!).catch(() => die(`Can't read ${args[0]}.`));
       const r = await api("env", "POST", envPath("/import"), { body: { dotenv: src, secret: !has(p, "config") } });
       return log(`Imported ${r.imported} variables into ${project}/${envName}`);
     }
     case "run": {
-      if (!p.rest?.length) return die(`${prog} run -- CMD [ARGS …]`, 2);
+      if (!p.rest?.length) return die(`${prog} run [--no-cache] -- CMD [ARGS …]`, 2);
       const m = await values();
       process.exitCode = await exec(p.rest, { ...process.env, ...m }).catch((e) => die(`${p.rest![0]}: ${(e as Error).message}`, 127));
       return;
+    }
+    case "validate": {
+      const r = await api<{ ok: boolean; required: string[]; missing: string[] }>("env", "GET", envPath("/validate"));
+      if (has(p, "json")) log(JSON.stringify(r, null, 2));
+      else if (r.ok) log(`${needProject()}/${envName}: all ${r.required.length} required key${r.required.length === 1 ? "" : "s"} set`);
+      else info(`${needProject()}/${envName} lacks ${r.missing.length} required key${r.missing.length === 1 ? "" : "s"}: ${r.missing.join(", ")}`);
+      if (!r.ok) process.exitCode = 1;
+      return;
+    }
+    case "compare": {
+      type C = { envs: { slug: string }[]; keys: { key: string; required: string[] | null; same: boolean | null; envs: Record<string, { secret: boolean; version: number; group: number | null } | null> }[] };
+      const r = await api<C>("env", "GET", `/projects/${enc(needProject())}/compare`, { query: { envs: args.join(",") || undefined } });
+      if (has(p, "json")) return log(JSON.stringify(r, null, 2));
+      const es = r.envs.map((e) => e.slug), L = "ABCDEFGHIJKLMNOPQRSTUVWXYZ";
+      const cell = (k: C["keys"][0], e: string) => { const x = k.envs[e]; if (!x) return k.required && (!k.required.length || k.required.includes(e)) ? "MISSING" : "-";
+        return `v${x.version}${x.group === null ? " ?" : k.same === false ? ` ${L[(x.group - 1) % 26]}` : ""}`; };
+      table(r.keys.map((k) => [k.key + (k.required ? " *" : ""), ...es.map((e) => cell(k, e)), k.same === false ? "differs" : ""]), ["KEY", ...es, ""]);
+      return info("* required · same letter = same value · ? = a secret you can't read there · values are never shown");
+    }
+    case "required": {
+      const base = `/projects/${enc(needProject())}/required`;
+      const [sub, key] = args;
+      if (!sub || sub === "ls") {
+        const r = await api<{ key: string; envs: string[] }[]>("env", "GET", base);
+        return has(p, "json") ? log(JSON.stringify(r, null, 2)) : table(r.map((x) => [x.key, x.envs.length ? x.envs.join(",") : "every environment"]));
+      }
+      if (!key || !["add", "rm"].includes(sub)) return die(`${prog} required [add KEY [--envs a,b] | rm KEY]`, 2);
+      if (project === SYSTEM) return managed("it has no required keys");
+      if (sub === "rm") { await api("env", "DELETE", `${base}/${enc(key)}`); return log(`${key} is no longer required`); }
+      const envs = (str(p, "envs") ?? "").split(",").map((x) => x.trim()).filter(Boolean);
+      await api("env", "PUT", `${base}/${enc(key)}`, { body: { envs } });
+      return log(`${key} required in ${envs.length ? envs.join(", ") : "every environment"}`);
+    }
+    case "init": {
+      const f = join(resolve("."), ".vall-env.json");
+      if (existsSync(f) && !has(p, "force")) return die(`${f} exists: pass --force to replace it.`, 2);
+      let pr = str(p, "project"), ev = str(p, "env");
+      if (!pr) {
+        if (!process.stdin.isTTY) return die(`${prog} init -p PROJECT [-e ENV] (no terminal to ask on)`, 2);
+        const ps = list<{ slug: string; name: string; system?: boolean }>(await api("env", "GET", "/projects")).filter((x) => !x.system);
+        if (!ps.length) return die("No projects yet: create one at " + appUrl("env"));
+        ps.forEach((x, i) => info(`  ${i + 1}. ${x.slug}${x.name !== x.slug ? `  (${x.name})` : ""}`));
+        const n = Number(await promptLine(`Project [1-${ps.length}]: `));
+        pr = ps[n - 1]?.slug ?? die("No such project.", 2);
+      }
+      if (!ev && process.stdin.isTTY) {
+        const es = list<{ slug: string }>(await api("env", "GET", `/projects/${enc(pr)}/envs`)).map((e) => e.slug);
+        ev = (await promptLine(`Environment (${es.join(", ")}) [${es.includes("dev") ? "dev" : es[0]}]: `)) || (es.includes("dev") ? "dev" : es[0]);
+      }
+      writeFileSync(f, JSON.stringify({ project: pr, env: ev ?? "dev" }, null, 2) + "\n");
+      return log(`Wrote .vall-env.json (${pr}/${ev ?? "dev"}): commit it; it holds no secrets.`);
     }
     default: return die(`Unknown command "${cmd}".\n\n${HELP}`, 2);
   }
