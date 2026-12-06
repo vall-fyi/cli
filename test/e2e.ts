@@ -1,7 +1,7 @@
 // End-to-end: the compiled vall binary against the live platform and apps, as the e2e user (vall-platform/tests/.state).
 //   scripts/build.sh && bun test/e2e.ts            (VALL_BIN=… to test another binary)
 // Covers: `vall login` device flow (approved and denied, driven over HTTP with an accounts session), session storage,
-// whoami/org, one CLI token working in several apps, tasks/hooks/env/flags/shots subcommands, `vall api`, hooks listen
+// whoami/org, one CLI token working in several apps, tasks/hooks/notify/env/flags/shots subcommands, `vall api`, hooks listen
 // forwarding to a local server, a real Tasks API key via VALL_API_KEY (made in the Tasks UI like vall-tasks' e2e, revoked
 // after), logout revoking server-side, Settings → Connections, `vall update` and install.sh against a local release
 // server, and the npm launcher. Never prints a secret.
@@ -144,6 +144,27 @@ try {
   lp.kill(); local.stop(true);
   const hl = await vall(["hooks", "list", ep.id]);
   ok(hl.code === 0 && /POST\s+\/orders/.test(hl.out), "hooks list <endpoint> shows the request");
+
+  // ---- notify with the session: a webhook destination pointing at the hooks endpoint above, send --wait, get, list ----
+  {
+    const dst = jsonOf((await vall(["api", "notify", "POST", "/destinations", "-d", JSON.stringify({ name: `E2E CLI ${KEY}`, kind: "webhook", url: `${ep.url}/notify` })])).out);
+    must(dst?.id, `notify webhook destination ${dst?.id}`);
+    try {
+      const nd = await vall(["notify", "destinations"]);
+      ok(nd.code === 0 && nd.out.includes(`E2E CLI ${KEY}`), "vall notify destinations");
+      const ns = await vall(["notify", "send", `CLI ${KEY}`, "-m", "from the CLI", "-s", "low", "--to", dst.id, "--tag", "e2e", "--wait"]);
+      ok(ns.code === 0 && /→ E2E CLI .*: ok/.test(ns.out), `vall notify send --wait: delivered (${(ns.out || ns.err).trim().slice(0, 200)})`);
+      const id = ns.out.match(/\s(\d{6,})\n/)?.[1];
+      const hookGot = await vall(["hooks", "list", ep.id]);
+      ok(/POST\s+\/notify/.test(hookGot.out), "…the webhook reached the hooks endpoint");
+      const ng = await vall(["notify", "get", id ?? "0", "--json"]);
+      ok(ng.code === 0 && jsonOf(ng.out)?.title === `CLI ${KEY}` && jsonOf(ng.out)?.tags?.includes("e2e"), "vall notify get --json");
+      const nl = await vall(["notify", "list", "-q", `CLI ${KEY}`]);
+      ok(nl.code === 0 && nl.out.includes(`CLI ${KEY}`), "vall notify list -q");
+      const bad = await vall(["notify", "send", "x", "--to", "no-such-destination"]);
+      ok(bad.code === 1 && /No destination/.test(bad.err), `vall notify send to an unknown destination: the API's message (${bad.err.trim().slice(0, 120)})`);
+    } finally { await vall(["api", "notify", "DELETE", `/destinations/${dst.id}`]); }
+  }
 
   // ---- env with the session: a project, config + secret, run/export/get ----
   const EP = `e2e-cli-${KEY.toLowerCase()}`;

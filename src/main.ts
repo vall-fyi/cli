@@ -7,6 +7,7 @@ import { env } from "./apps/env";
 import { flags } from "./apps/flags";
 import { hooks } from "./apps/hooks";
 import { links } from "./apps/links";
+import { notify } from "./apps/notify";
 import { pass } from "./apps/pass";
 import { pilot } from "./apps/pilot";
 import { shots } from "./apps/shots";
@@ -29,6 +30,7 @@ Apps
   flags                 feature flags                                    vall flags set new-ui on -p web
   hooks                 forward live webhooks to localhost               vall hooks listen hk_… --forward http://localhost:3000
   links                 short links, stats, receipts                     vall links shorten https://example.com --tags launch
+  notify                send notifications, see where they went          vall notify send "Deploy finished" -s low --wait
   pass                  read secrets (decrypted locally)                 vall pass get "Work/GitHub"
   pilot                 drive your Chrome through the Pilot extension    vall pilot text --tab 12
   shots                 screenshots and PDFs of pages                    vall shots https://example.com --full
@@ -45,7 +47,7 @@ Docs: https://vall.fyi/docs/platform/cli`;
 
 const COMMANDS: Record<string, (argv: string[]) => Promise<unknown>> = {
   login, logout: () => logout(), whoami, org, orgs: (a) => org(["list", ...a]), apps, api: apiCmd, update,
-  env, flags, hooks, links, pass, pilot, shots, tasks,
+  env, flags, hooks, links, notify, pass, pilot, shots, tasks,
   version: async () => log(VERSION), help: async () => log(HELP),
 };
 
