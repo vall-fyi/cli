@@ -147,7 +147,8 @@ try {
 
   // ---- env with the session: a project, config + secret, run/export/get ----
   const EP = `e2e-cli-${KEY.toLowerCase()}`;
-  must((await vall(["api", "env", "POST", "/projects", "-d", JSON.stringify({ slug: EP, name: `E2E CLI ${KEY}` })])).code === 0, `env project ${EP}`);
+  const mk = await vall(["api", "env", "POST", "/projects", "-d", JSON.stringify({ slug: EP, name: `E2E CLI ${KEY}` })]);
+  must(mk.code === 0, `env project ${EP}${mk.code ? `: ${(mk.err || mk.out).trim().slice(0, 300)}` : ""}`);
   envProject = EP;
   ok((await vall(["env", "set", "-p", EP, "-e", "dev", "--config", "APP_URL=https://e2e.example"])).code === 0
     && (await vall(["env", "set", "-p", EP, "-e", "dev", "DB_PASSWORD=pa ss\"word"])).code === 0, "vall env set: config + secret");
