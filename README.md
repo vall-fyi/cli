@@ -3,8 +3,9 @@
 One command line for every vAll app. Each app is a subcommand; `vall api` reaches any app through its documented API.
 
 ```sh
-curl -fsSL https://vall.fyi/install.sh | sh      # or: npm i -g @vall.fyi/cli   ·   npx @vall.fyi/cli …
+curl -fsSL https://vall.fyi/cli/install.sh | sh  # npm (or bun) global install; run again to update. Or: npm i -g @vall.fyi/cli
 vall login                                       # opens your browser; approve the code
+claude mcp add vall -- vall mcp                  # every vAll app as MCP tools for Claude Code (codex mcp add vall -- vall mcp)
 vall tasks list -p NTS
 vall env run -- npm start
 vall hooks listen hk_… --forward http://localhost:3000/webhooks
@@ -21,6 +22,8 @@ Docs: https://vall.fyi/docs/platform/cli
 | `login`, `logout`, `whoami` | sign in through the browser (RFC 8628 device code); who and which org commands act as |
 | `org list`, `org use <handle>` | your orgs; the default org for commands (`--org <handle>` or `VALL_ORG` for one command) |
 | `apps` | every vAll app |
+| `token` | a fresh 1-hour access token for the org on stdout, nothing else: `curl -H "Authorization: Bearer $(vall token)" …` |
+| `mcp` | stdio MCP server for every app (below) |
 | `api <app> [METHOD path]` | list an app's operations (from `/openapi.json`), or call one: `-d json\|@file\|-`, `-q k=v`, `-H 'k: v'`, `-o file`, `-i` |
 | `env` | `projects envs ls get set unset export import run validate compare required init whoami` (also on its own as `vall-env`, below) |
 | `flags` | `projects list get create set eval stale schedule` (was `vall-flags` / flags.mjs) |
@@ -30,12 +33,45 @@ Docs: https://vall.fyi/docs/platform/cli
 | `pilot` | `browsers tabs active-tab open reload close activate screenshot text html links forms tables frames click type send workflows run-workflow runs run ask` (was Pilot's `pilot` binary) |
 | `shots` | `<url> [-o file] [options]`, `list` (was shots.mjs) |
 | `tasks` | `projects list my show add move assign comment done` |
-| `update` | replace the binary with the latest release (checksum verified) |
+| `update` | the latest vall: through npm / bun when installed that way, else the release binary (checksum verified) |
 
 Every command takes `--json` for raw output. Exit codes: 0 ok, 1 error, 2 usage, 4 not signed in / not allowed.
 
 The per-app CLIs (hooks.mjs, shots.mjs, pass.js, flags.mjs / the `vall-flags` npm bin, Pilot's `pilot`, the Go
 `vall-env`) are gone; their commands are all here.
+
+## vall mcp (Claude Code, Codex, any MCP client)
+
+```sh
+claude mcp add vall -- vall mcp            # Claude Code
+codex mcp add vall -- vall mcp             # Codex
+vall mcp --profile dev                     # a profile from ~/.config/vall/mcp.toml
+```
+
+One stdio server for every vAll app, signed in as `vall login` (no token in the client's config; it refreshes the 1-hour
+access token itself, follows `vall logout` / a new `vall login`, and a revoked session turns into a tool error saying
+`vall login`). Tool calls go to the app's own MCP endpoint (`<app>.vall.fyi/mcp`) and its answer comes back unchanged.
+Tools are named `<app>_<tool>` (`tasks_create_task`).
+
+**Explore mode** (default): the client sees five tools: `vall_apps` (apps with MCP tools, one line each), `vall_find_tool`
+(keyword search across every app's tools), `vall_enable` / `vall_disable` (load or unload an app's tools; the server sends
+`notifications/tools/list_changed`) and `vall_use_org` (switch org). The agent loads what it needs, so the tool list stays short.
+
+**Profiles** (`~/.config/vall/mcp.toml`, i.e. the config dir):
+
+```toml
+[profiles.dev]
+apps = ["tasks", "notify", "env"]
+read_only = true          # only tools with readOnlyHint (apps that don't annotate: the platform's read-verb rule, list_/get_/search_…)
+exclude = ["*_delete_*"]  # rarely needed; globs on <app>_<tool> or the app's own name
+org = "acme"
+```
+
+**Per repo:** `.vall/mcp.toml` (the nearest one walking up from the cwd) takes the same keys plus `profile = "dev"`; its apps
+are loaded at start. Precedence per setting: flags (`--profile`, `--apps a,b`, `--read-only`, `--org`) > `.vall/mcp.toml` >
+profile > explore default. The explore tools are always there. `vall mcp --check` prints what it would start with.
+
+Apps without an MCP endpoint (Files, for now) are listed by `vall_apps` as REST-only (`vall api <app>`).
 
 ## vall-env (CI and deployments)
 
@@ -76,7 +112,8 @@ JS file where Node or Bun is already installed (most CI images); the binary is f
 
 Config dir: `$VALL_CONFIG_DIR`, else `$XDG_CONFIG_HOME/vall` / `~/.config/vall`, `%APPDATA%\vall` on Windows.
 Other settings: `VALL_<APP>_URL` (an app's base URL), `VALL_ACCOUNTS_URL`, `VALL_KEYRING=0` (no keychain),
-`VALL_NO_BROWSER=1`, `VALL_DOWNLOAD_URL` (release base for `update` and install.sh).
+`VALL_NO_BROWSER=1`, `VALL_DOWNLOAD_URL` (release base for `update` and install.sh), `VALL_REGISTRY_URL` (app registry for
+`vall mcp`), `VALL_NPM_REGISTRY` (for `update`), `VALL_TOKEN_TTL` (seconds: use access tokens for at most this long; tests).
 
 **Org in the URL:** apps' pages moved to `/o/<handle>/…`; their APIs (`/api/v1`) did not. The CLI sends the org through
 the token (API keys and CLI tokens carry exactly one org) and never adds `/o/<handle>`. Whether the CLI should instead
@@ -86,16 +123,17 @@ send an org header or URL is still open with the owner.
 
 ```sh
 bun install
-bun test test/unit.test.ts
+bun run test                           # unit tests (stand-in servers, no network)
 scripts/build.sh                       # vall + vall-env for 5 platforms (bun build --compile) and vall-env.mjs → dist/release
                                        # (+ VERSION, SHA256SUMS, install.sh); npm packages → dist/npm/*.tgz (packed, not published)
 bun test/e2e.ts                        # the linux binary against the live platform as the e2e user
 ```
 
-Release (owner): bump `version` in package.json, `scripts/build.sh`, create a GitHub release `v<version>` on
-`vall-fyi/cli` with every file in `dist/release/`, then publish npm (platform packages first):
-`for d in dist/npm/cli-*/ dist/npm/cli/ dist/npm/env/; do (cd "$d" && npm publish --access public); done`. Serve `install.sh` at
-`https://vall.fyi/install.sh` (copy into vall-home/site).
+Release: bump `version` in package.json and add a CHANGELOG.md entry, `scripts/build.sh`, tag `v<version>` and create a GitHub
+release on `vall-fyi/cli` with every file in `dist/release/`, then publish npm (platform packages first):
+`for d in dist/npm/cli-*/ dist/npm/cli/ dist/npm/env/; do (cd "$d" && npm publish --access public); done`. Installers live in
+vall-home/site: `scripts/install.sh` → `site/install.sh` (standalone binary, `--env-only`) and `scripts/install-npm.sh` →
+`site/cli/install.sh` (npm / bun global install, falls back to the binary without Node or Bun).
 
 npm layout: `@vall.fyi/env` is `bin/vall-env.mjs` alone (no dependencies, no binary). `@vall.fyi/cli` is a tiny Node launcher (`bin/vall.js`, no postinstall) with `optionalDependencies` on
 `@vall.fyi/cli-{linux,darwin}-{x64,arm64}` and `@vall.fyi/cli-windows-x64`, each with `os`/`cpu` set so npm installs

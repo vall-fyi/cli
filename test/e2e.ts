@@ -1,12 +1,13 @@
 // End-to-end: the compiled vall binary against the live platform and apps, as the e2e user (vall-platform/tests/.state).
 //   scripts/build.sh && bun test/e2e.ts            (VALL_BIN=… to test another binary)
 // Covers: `vall login` device flow (approved and denied, driven over HTTP with an accounts session), session storage,
-// whoami/org, one CLI token working in several apps, tasks/hooks/notify/env/flags/shots subcommands, `vall api`, hooks listen
+// whoami/org, one CLI token working in several apps, vall token + vall mcp (explore, enable, read-only profile, repo config,
+// token refresh), tasks/hooks/notify/env/flags/shots subcommands, `vall api`, hooks listen
 // forwarding to a local server, a real Tasks API key via VALL_API_KEY (made in the Tasks UI like vall-tasks' e2e, revoked
 // after), logout revoking server-side, Settings → Connections, `vall update` and install.sh against a local release
 // server, and the npm launcher. Never prints a secret.
 import { spawn, type Subprocess } from "bun";
-import { chmodSync, cpSync, existsSync, mkdtempSync, readFileSync, rmSync, statSync } from "node:fs";
+import { chmodSync, cpSync, existsSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -126,6 +127,102 @@ try {
   ok(done.code === 0 && after?.category === "done", `tasks done → ${after?.status}`);
   const bad = await vall(["tasks", "show", `${KEY}-999`]);
   ok(bad.code === 1 && /tasks:/.test(bad.err), "API errors come through with the app's message");
+
+  // ---- vall token: a bearer for any app's REST ----
+  {
+    const t = await vall(["token"]);
+    const tok = t.out.trim();
+    ok(t.code === 0 && /^vk_live_\S+$/.test(tok) && t.out.split("\n").length === 2 && !t.err, "vall token prints one token and nothing else");
+    for (const [app, path] of [["tasks", "/api/v1/projects"], ["hooks", "/api/v1/endpoints"]]) {
+      const r = await fetch(`https://${app}.vall.fyi${path}`, { headers: { authorization: `Bearer ${tok}` } });
+      ok(r.status === 200, `$(vall token) works with ${app}'s REST (${r.status})`);
+    }
+  }
+
+  // ---- vall mcp over stdio ----
+  {
+    const mcpClient = (args: string[], o: { cwd?: string; env?: Record<string, string> } = {}) => {
+      const p = spawn([BIN, "mcp", ...args], { cwd: o.cwd ?? CFG, env: { ...ENV, ...o.env }, stdin: "pipe", stdout: "pipe", stderr: "pipe" });
+      const waiting = new Map<number, (m: any) => void>(), notes: any[] = [];
+      let raw = "", id = 0;
+      (async () => {
+        let buf = "";
+        for await (const chunk of p.stdout as any) {
+          const x = new TextDecoder().decode(chunk); raw += x; buf += x;
+          for (let i; (i = buf.indexOf("\n")) >= 0;) {
+            const m = JSON.parse(buf.slice(0, i)); buf = buf.slice(i + 1);
+            if (m.id !== undefined && waiting.has(m.id)) { waiting.get(m.id)!(m); waiting.delete(m.id); } else notes.push(m);
+          }
+        }
+      })();
+      const req = (method: string, params: unknown = {}) => new Promise<any>((res) => {
+        const n = ++id; waiting.set(n, res);
+        p.stdin.write(JSON.stringify({ jsonrpc: "2.0", id: n, method, params }) + "\n"); p.stdin.flush();
+      });
+      return { req, notes, raw: () => raw,
+        init: () => req("initialize", { protocolVersion: "2025-06-18", capabilities: {}, clientInfo: { name: "e2e", version: "1" } }),
+        names: async () => ((await req("tools/list")).result?.tools ?? []).map((t: any) => t.name) as string[],
+        call: async (name: string, a: unknown = {}) => (await req("tools/call", { name, arguments: a })).result,
+        text: (r: any) => (r?.content ?? []).map((c: any) => c.text).join("\n"),
+        close: async () => { p.stdin.end(); return p.exited; } };
+    };
+    const c = mcpClient([]);
+    const init = await c.init();
+    ok(init.result?.capabilities?.tools?.listChanged === true, "mcp initialize: tools with listChanged");
+    const first = await c.names();
+    ok(first.length === 5 && first.every((n) => n.startsWith("vall_")), `mcp explore mode lists only vall_* tools (${first.join(", ")})`);
+    const apps = c.text(await c.call("vall_apps"));
+    ok(/- tasks: /.test(apps) && /- notify: /.test(apps), "mcp vall_apps lists tasks and notify with tools");
+    ok(/tasks_create_task/.test(c.text(await c.call("vall_find_tool", { query: "create task" }))), "mcp vall_find_tool finds tasks_create_task");
+    const n0 = c.notes.length;
+    const en = await c.call("vall_enable", { app: "tasks,notify" });
+    await Bun.sleep(200);
+    ok(!en.isError && c.notes.slice(n0).some((n) => n.method === "notifications/tools/list_changed"), "mcp vall_enable tasks,notify sends list_changed");
+    const names = await c.names();
+    ok(names.includes("tasks_list_tasks") && names.includes("tasks_create_task") && names.includes("notify_list_destinations"), `mcp lists <app>_<tool> after enable (${names.length} tools)`);
+    const rd = await c.call("tasks_list_tasks", { project: KEY });
+    ok(!rd.isError && c.text(rd).includes(`${KEY}-1`), "mcp read tool: tasks_list_tasks");
+    const wr = await c.call("tasks_create_task", { project: KEY, title: "From vall mcp" });
+    ok(!wr.isError && c.text(wr).includes(`${KEY}-2`), `mcp write tool: tasks_create_task → ${KEY}-2`);
+    const nd = await c.call("notify_list_destinations", {});
+    ok(nd && !nd.isError, "mcp read tool in a second app: notify_list_destinations");
+    await c.call("vall_disable", { app: "notify" });
+    ok(!(await c.names()).some((n) => n.startsWith("notify_")), "mcp vall_disable unloads notify");
+    ok(!/vk_live_|vk_cli_/.test(c.raw()), "mcp never puts a token on stdout");
+    await c.close();
+
+    writeFileSync(join(CFG, "mcp.toml"), `[profiles.ro]\napps = ["tasks"]\nread_only = true\n`);
+    const ro = mcpClient(["--profile", "ro"]);
+    await ro.init();
+    const rn = await ro.names();
+    ok(rn.includes("tasks_list_tasks") && !rn.includes("tasks_create_task") && !rn.includes("tasks_move_task"), "mcp read-only profile hides write tools");
+    ok((await ro.call("tasks_create_task", { project: KEY, title: "nope" })).isError === true, "mcp read-only profile refuses a write tool call");
+    await ro.close();
+
+    const repo = mkdtempSync(join(tmpdir(), "vall-mcp-repo-"));
+    Bun.spawnSync(["mkdir", "-p", join(repo, ".vall"), join(repo, "src")]);
+    writeFileSync(join(repo, ".vall/mcp.toml"), `apps = ["notify"]\n`);
+    const rc = mcpClient([], { cwd: join(repo, "src") });
+    const ri = await rc.init();
+    const rcn = await rc.names();
+    ok(/notify/.test(ri.result?.instructions ?? "") && rcn.includes("notify_send_notification") && rcn.includes("vall_enable") && !rcn.some((n) => n.startsWith("tasks_")), "mcp .vall/mcp.toml preloads its apps (explore tools stay)");
+    await rc.close();
+    rmSync(repo, { recursive: true, force: true });
+
+    // token refresh: a 4 s token lifetime, and a revoked cached token
+    const tr = mcpClient(["--apps", "tasks"], { env: { VALL_TOKEN_TTL: "4" } });
+    await tr.init();
+    const tok = () => JSON.stringify(jsonOf(readFileSync(join(CFG, "tokens.json"), "utf8")));
+    ok(!(await tr.call("tasks_list_projects", {})).isError, "mcp call with a short-lived token");
+    const t1 = tok();
+    await Bun.sleep(4500);
+    ok(!(await tr.call("tasks_list_projects", {})).isError && tok() !== t1, "mcp refreshes the token after it expires");
+    const cache = jsonOf(readFileSync(join(CFG, "tokens.json"), "utf8"));
+    for (const k of Object.keys(cache)) cache[k].token = "vk_live_revoked0000000000000000";
+    writeFileSync(join(CFG, "tokens.json"), JSON.stringify(cache));
+    ok(!(await tr.call("tasks_list_projects", {})).isError, "mcp recovers from a revoked cached token (401 → fresh token)");
+    await tr.close();
+  }
 
   // ---- hooks listen: a request to the endpoint reaches a local server ----
   const ep = jsonOf((await vall(["api", "hooks", "POST", "/endpoints", "-d", JSON.stringify({ name: `E2E CLI ${KEY}` })])).out);
@@ -336,8 +433,10 @@ try {
     }
     const n = Bun.spawnSync(["node", join(nm, "node_modules/@vall.fyi/cli/bin/vall.js"), "--version"], { env: ENV });
     ok(n.exitCode === 0 && n.stdout.toString().trim() === readFileSync(join(REL, "VERSION"), "utf8").trim(), "npm launcher runs the platform binary");
-    const u = Bun.spawnSync([join(nm, "node_modules/@vall.fyi/cli-linux-x64/bin/vall"), "update"], { env: ENV });
-    ok(u.exitCode === 2 && /npm i -g @vall\.fyi\/cli@latest/.test(u.stderr.toString()), "update from an npm install points to npm");
+    const reg = Bun.serve({ port: 0, fetch: () => Response.json({ name: "@vall.fyi/cli", version: "99.0.0" }) });
+    const u = Bun.spawnSync([join(nm, "node_modules/@vall.fyi/cli-linux-x64/bin/vall"), "update", "--check"], { env: { ...ENV, VALL_NPM_REGISTRY: `http://127.0.0.1:${reg.port}` } });
+    ok(u.exitCode === 0 && /99\.0\.0 is available/.test(u.stdout.toString()), "update from an npm install checks the npm registry");
+    reg.stop(true);
     const envTgz = join(npmDir, `vall.fyi-env-${readFileSync(join(REL, "VERSION"), "utf8").trim()}.tgz`), envTo = join(nm, "node_modules/@vall.fyi/env");
     Bun.spawnSync(["mkdir", "-p", envTo]);
     Bun.spawnSync(["tar", "xzf", envTgz, "-C", envTo, "--strip-components=1"]);
