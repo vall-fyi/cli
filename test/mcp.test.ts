@@ -1,0 +1,255 @@
+// vall token + vall mcp against stand-in accounts, registry and app MCP servers (no network): token refresh and expiry,
+// tool aggregation and naming, explore tools, enable/disable + list_changed, read-only filter, profile / repo / flag precedence.
+import { afterAll, beforeEach, expect, test } from "bun:test";
+import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { resolveSettings, globMatch } from "../src/mcp/config";
+import { isReadOnly, toolName } from "../src/mcp/server";
+
+const T = `${import.meta.dir}/.tmp-mcptest-${process.pid}`;
+rmSync(T, { recursive: true, force: true });
+mkdirSync(`${T}/cfg`, { recursive: true }); mkdirSync(`${T}/repo/sub/deeper`, { recursive: true }); mkdirSync(`${T}/plain`, { recursive: true });
+
+// ---- stand-in platform ----
+let ttl = 3600, revoked = false, issued = 0;
+const live = new Map<string, { exp: number; org: string }>();
+const seen: string[] = []; // bearer per app call
+const calls: any[] = [];
+const ORGS: Record<string, string> = { acme: "1", other: "2" };
+const TASKS = [
+  { name: "list_tasks", description: "Tasks with filters", inputSchema: { type: "object", properties: {} }, annotations: { readOnlyHint: true } },
+  { name: "create_task", description: "Create a task in a project", inputSchema: { type: "object", properties: { title: { type: "string" } } }, annotations: { readOnlyHint: false } },
+  { name: "tasks.search", description: "Search tasks by text", inputSchema: { type: "object" } }, // no annotations: read by name
+  { name: "delete_all", description: "Delete every task", inputSchema: { type: "object" } }, // no annotations: write by name
+];
+const NOTIFY = [
+  { name: "send_notification", description: "Send a notification to a channel", inputSchema: { type: "object" }, annotations: { readOnlyHint: false } },
+  { name: "list_destinations", description: "Where notifications go", inputSchema: { type: "object" }, annotations: { readOnlyHint: true } },
+];
+const srv = Bun.serve({ port: 0, async fetch(req) {
+  const u = new URL(req.url), j = (x: unknown, s = 200) => Response.json(x, { status: s });
+  if (u.pathname === "/registry.json") return j({ apps: [
+    { id: "tasks", name: "Tasks", summary: "Boards and todo lists." }, { id: "notify", name: "Notify", summary: "Send notifications." },
+    { id: "files", name: "Files", summary: "Every file." }, { id: "gone", name: "Gone", summary: "x", available: false }] });
+  if (u.pathname === "/api/cli/token") {
+    const b = (await req.json()) as any;
+    if (b.refresh_token !== "vk_cli_test" || revoked) return j({ error: "invalid_grant", error_description: "Signed out: run `vall login` again." }, 400);
+    const handle = b.org || "acme";
+    if (!ORGS[handle]) return j({ error: "invalid_request", error_description: `You aren't a member of ${handle}.` }, 400);
+    const token = `vk_live_t${++issued}`;
+    live.set(token, { exp: Date.now() + ttl * 1000, org: handle });
+    return j({ access_token: token, token_type: "Bearer", expires_in: ttl, org: { id: ORGS[handle], handle, name: handle } });
+  }
+  const m = u.pathname.match(/^\/(\w+)\/mcp$/);
+  if (m && req.method === "POST") {
+    const app = m[1]!;
+    if (app === "files") return j({ error: { code: "unauthorized", message: "API keys and tokens work on the routes in https://files/openapi.json; this one needs a signed-in session." } }, 401);
+    const bearer = req.headers.get("authorization")?.replace(/^Bearer /, "") ?? "";
+    const t = live.get(bearer);
+    if (!t || t.exp < Date.now()) return j({ error: { code: "unauthorized", message: "Invalid, expired or revoked access token." } }, 401);
+    seen.push(`${app}:${bearer}`);
+    const msg = (await req.json()) as any;
+    const ok = (result: unknown) => j({ jsonrpc: "2.0", id: msg.id, result });
+    if (msg.method === "tools/list") return ok({ tools: app === "tasks" ? TASKS : NOTIFY });
+    if (msg.method === "tools/call") {
+      calls.push({ app, org: t.org, ...msg.params });
+      // an answer with extra fields: must come back unchanged
+      return ok({ content: [{ type: "text", text: JSON.stringify({ app, org: t.org, tool: msg.params.name, args: msg.params.arguments }) }], structuredContent: { app, n: 7 } });
+    }
+    return j({ jsonrpc: "2.0", id: msg.id, error: { code: -32601, message: "unknown" } });
+  }
+  return j({ error: "not found" }, 404);
+} });
+const BASE = `http://127.0.0.1:${srv.port}`;
+const ENV: Record<string, string> = { ...process.env as any, HOME: T, VALL_CONFIG_DIR: `${T}/cfg`, VALL_KEYRING: "0", VALL_NO_BROWSER: "1", VALL_API_KEY: "", VALL_ORG: "",
+  VALL_ACCOUNTS_URL: BASE, VALL_REGISTRY_URL: `${BASE}/registry.json`, VALL_TASKS_URL: `${BASE}/tasks`, VALL_NOTIFY_URL: `${BASE}/notify`, VALL_FILES_URL: `${BASE}/files` };
+delete ENV.VALL_TOKEN_TTL;
+const signIn = () => {
+  writeFileSync(`${T}/cfg/credentials.json`, JSON.stringify({ session: "vk_cli_test" }));
+  writeFileSync(`${T}/cfg/config.json`, JSON.stringify({ store: "file", session: "s1", user: "e2e@vall.fyi" }));
+  writeFileSync(`${T}/cfg/tokens.json`, "{}");
+};
+beforeEach(() => { ttl = 3600; revoked = false; signIn(); rmSync(`${T}/cfg/mcp.toml`, { force: true }); });
+afterAll(() => { srv.stop(true); rmSync(T, { recursive: true, force: true }); });
+
+async function vall(args: string[], extra: Record<string, string> = {}, cwd = T) {
+  const p = Bun.spawn(["bun", `${import.meta.dir}/../src/main.ts`, ...args], { cwd, env: { ...ENV, ...extra }, stdin: "ignore", stdout: "pipe", stderr: "pipe" });
+  const [out, err, code] = await Promise.all([new Response(p.stdout).text(), new Response(p.stderr).text(), p.exited]);
+  return { out, err, code };
+}
+
+/** A tiny MCP client over the server's stdio. */
+function client(args: string[] = [], o: { cwd?: string; env?: Record<string, string> } = {}) {
+  const p = Bun.spawn(["bun", `${import.meta.dir}/../src/main.ts`, "mcp", ...args], { cwd: o.cwd ?? `${T}/plain`, env: { ...ENV, ...o.env }, stdin: "pipe", stdout: "pipe", stderr: "pipe" });
+  const waiting = new Map<number, (m: any) => void>(), notes: any[] = [];
+  let raw = "", id = 0;
+  (async () => {
+    let buf = "";
+    for await (const chunk of p.stdout as any) {
+      const s = new TextDecoder().decode(chunk); raw += s; buf += s;
+      for (let i; (i = buf.indexOf("\n")) >= 0;) {
+        const m = JSON.parse(buf.slice(0, i)); buf = buf.slice(i + 1);
+        if (m.id !== undefined && waiting.has(m.id)) { waiting.get(m.id)!(m); waiting.delete(m.id); } else notes.push(m);
+      }
+    }
+  })();
+  const req = (method: string, params: unknown = {}) => new Promise<any>((res) => {
+    const n = ++id; waiting.set(n, res);
+    p.stdin.write(JSON.stringify({ jsonrpc: "2.0", id: n, method, params }) + "\n"); p.stdin.flush();
+  });
+  return {
+    req, notes, raw: () => raw,
+    async init() { const r = await req("initialize", { protocolVersion: "2025-06-18", capabilities: {}, clientInfo: { name: "test", version: "1" } }); p.stdin.write(JSON.stringify({ jsonrpc: "2.0", method: "notifications/initialized" }) + "\n"); return r; },
+    names: async () => ((await req("tools/list")).result.tools as any[]).map((t) => t.name),
+    call: async (name: string, args: unknown = {}) => (await req("tools/call", { name, arguments: args })).result,
+    textOf: (r: any) => r.content.map((c: any) => c.text).join("\n"),
+    close: async () => { p.stdin.end(); return p.exited; },
+  };
+}
+const EXPLORE = ["vall_apps", "vall_find_tool", "vall_enable", "vall_disable", "vall_use_org"];
+
+test("naming and read-only rules", () => {
+  expect(toolName("tasks", "list_tasks")).toBe("tasks_list_tasks");
+  expect(toolName("tasks", "tasks.search")).toBe("tasks_tasks_search");
+  expect(toolName("x", "a".repeat(100)).length).toBe(64);
+  expect(isReadOnly({ name: "delete_x", annotations: { readOnlyHint: true } })).toBe(true); // the app's hint wins
+  expect(isReadOnly({ name: "list_x", annotations: { readOnlyHint: false } })).toBe(false);
+  expect(isReadOnly({ name: "getUsage" })).toBe(true);
+  expect(isReadOnly({ name: "send_notification" })).toBe(false);
+  expect(globMatch("*_delete_*", "tasks_delete_all")).toBe(true);
+  expect(globMatch("tasks_*", "notify_send")).toBe(false);
+});
+
+test("vall token: only the token on stdout, a new one each time; exit 4 when signed out or revoked", async () => {
+  const a = await vall(["token"]), b = await vall(["token"]);
+  expect(a.code).toBe(0); expect(a.out).toMatch(/^vk_live_t\d+\n$/); expect(a.err).toBe("");
+  expect(b.out).not.toBe(a.out);
+  const o = await vall(["token", "--org", "other"]);
+  expect(live.get(o.out.trim())?.org).toBe("other");
+  revoked = true;
+  const r = await vall(["token"]);
+  expect(r.code).toBe(4); expect(r.out).toBe("");
+  expect(readFileSync(`${T}/cfg/credentials.json`, "utf8")).not.toContain("vk_cli_test"); // a revoked session is dropped
+  const s = await vall(["token"]);
+  expect(s.code).toBe(4); expect(s.err).toContain("vall login");
+});
+
+test("explore mode: only vall_* tools; apps, find, enable/disable with list_changed; answers unchanged", async () => {
+  const c = client();
+  const init = await c.init();
+  expect(init.result.capabilities.tools.listChanged).toBe(true);
+  expect(await c.names()).toEqual(EXPLORE);
+  const apps = c.textOf(await c.call("vall_apps"));
+  expect(apps).toContain("Org: acme");
+  expect(apps).toMatch(/- tasks: Tasks: Boards and todo lists\. \(4 tools\)/);
+  expect(apps).toMatch(/- notify: .*\(2 tools\)/);
+  expect(apps).toMatch(/No MCP tools .*files/);
+  expect(apps).not.toContain("gone");
+  const found = c.textOf(await c.call("vall_find_tool", { query: "create task" }));
+  expect(found.split("\n")[0]).toMatch(/^- tasks_create_task \(vall_enable tasks\) \[write\]/);
+  expect(c.textOf(await c.call("vall_find_tool", { query: "notification" }))).toContain("notify_send_notification");
+  // not loaded yet: the call says how
+  const early = await c.call("tasks_list_tasks");
+  expect(early.isError).toBe(true); expect(c.textOf(early)).toContain('vall_enable {"app": "tasks"}');
+
+  const before = c.notes.length;
+  const en = await c.call("vall_enable", { app: "tasks, notify" });
+  expect(c.textOf(en)).toContain("tasks_create_task");
+  await Bun.sleep(50);
+  expect(c.notes.slice(before).some((n) => n.method === "notifications/tools/list_changed")).toBe(true);
+  const names = await c.names();
+  expect(names).toEqual([...EXPLORE, "tasks_list_tasks", "tasks_create_task", "tasks_tasks_search", "tasks_delete_all", "notify_send_notification", "notify_list_destinations"]);
+  const got = await c.call("tasks_create_task", { title: "Hi" });
+  expect(got).toEqual({ content: [{ type: "text", text: JSON.stringify({ app: "tasks", org: "acme", tool: "create_task", args: { title: "Hi" } }) }], structuredContent: { app: "tasks", n: 7 } });
+  expect(calls.at(-1)).toMatchObject({ app: "tasks", name: "create_task" });
+  await c.call("tasks_tasks_search", { q: "x" });
+  expect(calls.at(-1).name).toBe("tasks.search"); // the app's own name is sent
+
+  const bad = await c.call("vall_enable", { app: "files" });
+  expect(bad.isError).toBe(true); expect(c.textOf(bad)).toContain("no MCP tools");
+
+  const n2 = c.notes.length;
+  await c.call("vall_disable", { app: "notify" });
+  await Bun.sleep(50);
+  expect(c.notes.slice(n2).some((n) => n.method === "notifications/tools/list_changed")).toBe(true);
+  expect((await c.names()).some((n) => n.startsWith("notify_"))).toBe(false);
+
+  // switch org: tools act there
+  const sw = await c.call("vall_use_org", { org: "other" });
+  expect(c.textOf(sw)).toContain("Now acting in other");
+  await c.call("tasks_list_tasks");
+  expect(calls.at(-1).org).toBe("other");
+  expect((await c.call("vall_use_org", { org: "nope" })).isError).toBe(true);
+  await c.call("tasks_list_tasks");
+  expect(calls.at(-1).org).toBe("other"); // a failed switch keeps the org
+  expect(c.raw()).not.toContain("vk_live_"); expect(c.raw()).not.toContain("vk_cli_");
+  expect(await c.close()).toBe(0);
+});
+
+test("read-only profile hides writes; exclude; repo config preloads; precedence flags > repo > profile", async () => {
+  writeFileSync(`${T}/cfg/mcp.toml`, `[profiles.ro]\napps = ["tasks"]\nread_only = true\n\n[profiles.dev]\napps = ["tasks", "notify"]\nexclude = ["*_delete_*"]\norg = "other"\n`);
+  let c = client(["--profile", "ro"]);
+  await c.init();
+  expect(await c.names()).toEqual([...EXPLORE, "tasks_list_tasks", "tasks_tasks_search"]);
+  expect((await c.call("tasks_create_task")).isError).toBe(true);
+  expect(c.textOf(await c.call("vall_find_tool", { query: "task" }))).not.toContain("create_task");
+  await c.close();
+
+  c = client(["--profile", "dev"]);
+  await c.init();
+  const names = await c.names();
+  expect(names).toContain("notify_send_notification"); expect(names).not.toContain("tasks_delete_all");
+  await c.call("tasks_list_tasks");
+  expect(calls.at(-1).org).toBe("other"); // the profile's org
+  await c.close();
+
+  mkdirSync(`${T}/repo/.vall`, { recursive: true });
+  writeFileSync(`${T}/repo/.vall/mcp.toml`, `apps = ["notify"]\nprofile = "ro"\n`);
+  c = client([], { cwd: `${T}/repo/sub/deeper` }); // found walking up
+  const init = await c.init();
+  expect(init.result.instructions).toContain("Loaded at start: notify");
+  expect(await c.names()).toEqual([...EXPLORE, "notify_list_destinations"]); // repo apps, profile's read_only
+  await c.close();
+
+  const uf = `${T}/cfg/mcp.toml`;
+  expect(resolveSettings({ cwd: `${T}/plain`, userFile: uf })).toMatchObject({ apps: [], readOnly: false });
+  expect(resolveSettings({ cwd: `${T}/repo/sub`, userFile: uf })).toMatchObject({ apps: ["notify"], readOnly: true, profile: "ro" });
+  expect(resolveSettings({ cwd: `${T}/repo/sub`, userFile: uf, flags: { apps: ["tasks"] } })).toMatchObject({ apps: ["tasks"], readOnly: true });
+  expect(resolveSettings({ cwd: `${T}/repo/sub`, userFile: uf, flags: { profile: "dev" } })).toMatchObject({ apps: ["notify"], readOnly: false, org: "other", exclude: ["*_delete_*"] });
+  expect(() => resolveSettings({ cwd: `${T}/plain`, userFile: uf, flags: { profile: "missing" } })).toThrow(/No profile "missing"/);
+  const chk = await vall(["mcp", "--check", "--apps", "tasks", "--read-only"], {}, `${T}/repo`);
+  expect(JSON.parse(chk.out)).toMatchObject({ apps: ["tasks"], readOnly: true, signedIn: true });
+});
+
+test("tokens: refreshed across expiry and after a revoked access token; a revoked session is a tool error", async () => {
+  ttl = 2;
+  const c = client(["--apps", "tasks"], { env: { VALL_TOKEN_TTL: "2" } });
+  await c.init();
+  await c.call("tasks_list_tasks");
+  const first = seen.at(-1);
+  await Bun.sleep(2300);
+  const r = await c.call("tasks_list_tasks");
+  expect(r.isError).toBeUndefined();
+  expect(seen.at(-1)).not.toBe(first); // a new token after expiry
+  ttl = 3600;
+  live.clear(); // every access token revoked server-side; the session still works
+  const n = issued;
+  expect((await c.call("tasks_list_tasks")).isError).toBeUndefined();
+  expect(issued).toBe(n + 1);
+  revoked = true; live.clear();
+  const out = await c.call("tasks_list_tasks");
+  expect(out.isError).toBe(true); expect(c.textOf(out)).toContain("vall login");
+  // signing in again (another terminal) works without restarting the server
+  revoked = false; signIn();
+  writeFileSync(`${T}/cfg/config.json`, JSON.stringify({ store: "file", session: "s2" }));
+  expect((await c.call("tasks_list_tasks")).isError).toBeUndefined();
+  await c.close();
+});
+
+test("not signed in: the server still starts; tools say vall login", async () => {
+  rmSync(`${T}/cfg/credentials.json`); writeFileSync(`${T}/cfg/config.json`, "{}");
+  const c = client();
+  await c.init();
+  const r = await c.call("vall_apps");
+  expect(r.isError).toBe(true); expect(c.textOf(r)).toContain("vall login");
+  await c.close();
+});

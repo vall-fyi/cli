@@ -2,6 +2,7 @@
 // vall: one command line for every vAll app. Each app is a subcommand; `vall api` reaches any app through its /openapi.json.
 import { apps, login, logout, org, whoami } from "./commands/account";
 import { apiCmd } from "./commands/api";
+import { mcp, token } from "./commands/mcp";
 import { update } from "./commands/update";
 import { env } from "./apps/env";
 import { flags } from "./apps/flags";
@@ -24,6 +25,8 @@ Account
   whoami                who and which org commands act as
   org list | use <org>  your organizations; pick the one commands act in
   apps                  every vAll app
+  token                 a fresh 1-hour access token (stdout only)         curl -H "Authorization: Bearer $(vall token)" …
+  mcp                   MCP server for Claude Code, Codex, …              claude mcp add vall -- vall mcp
 
 Apps
   env                   variables into processes, CI and .env files      vall env run -- npm start
@@ -46,7 +49,7 @@ CI and servers: VALL_API_KEY (or VALL_<APP>_API_KEY), an API key from the app's 
 Docs: https://vall.fyi/docs/platform/cli`;
 
 const COMMANDS: Record<string, (argv: string[]) => Promise<unknown>> = {
-  login, logout: () => logout(), whoami, org, orgs: (a) => org(["list", ...a]), apps, api: apiCmd, update,
+  login, logout: () => logout(), whoami, org, orgs: (a) => org(["list", ...a]), apps, api: apiCmd, update, token, mcp,
   env, flags, hooks, links, notify, pass, pilot, shots, tasks,
   version: async () => log(VERSION), help: async () => log(HELP),
 };
