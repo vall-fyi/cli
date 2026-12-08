@@ -17,10 +17,17 @@ type Cached = { token: string; exp: number; org: OrgRef };
 export const envKey = (app?: string) =>
   (app && process.env[`VALL_${app.toUpperCase().replace(/[^A-Z0-9]/g, "_")}_API_KEY`]) || process.env.VALL_API_KEY || undefined;
 export const keyVar = (app: string) => `VALL_${app.toUpperCase().replace(/[^A-Z0-9]/g, "_")}_API_KEY`;
-let loaded: string | null | undefined;
-/** The `vall login` session, read once per process (a keychain lookup starts a program). */
-export const session = () => (loaded === undefined ? (loaded = keychain.load(readConfig().store)) : loaded);
+let loaded: string | null | undefined, loadedFor: string | undefined;
+/** The `vall login` session, read once per sign-in (a keychain lookup starts a program). Re-read when config.json names
+ *  another session, so a long-running `vall mcp` follows `vall logout` / `vall login` in another terminal. */
+export const session = () => {
+  const c = readConfig();
+  if (loaded === undefined || loadedFor !== c.session) { loaded = keychain.load(c.store); loadedFor = c.session; }
+  return loaded;
+};
 const forget = () => { loaded = undefined; };
+/** Seconds an access token is used for: the server's expires_in, capped by VALL_TOKEN_TTL (tests shorten it). */
+const ttl = (serverSecs: number) => Math.min(serverSecs, Number(process.env.VALL_TOKEN_TTL) > 0 ? Number(process.env.VALL_TOKEN_TTL) : Infinity);
 export const orgWanted = () => process.env.VALL_ORG || readConfig().org || "";
 
 async function accounts(path: string, init: RequestInit & { body?: string } = {}) {
@@ -40,14 +47,15 @@ export async function accessToken(force = false): Promise<Cached> {
   const want = orgWanted(), key = want || "_default";
   const cache = readJson<Record<string, Cached>>("tokens.json", {});
   const hit = cache[key];
-  if (!force && hit && hit.exp - 60 > Date.now() / 1000) return hit;
+  if (!force && hit && hit.exp - Math.min(60, ttl(3600) / 2) > Date.now() / 1000) return hit;
   const { r, j } = await accounts("/api/cli/token", { method: "POST", headers: { "content-type": "application/json" },
     body: JSON.stringify({ grant_type: "refresh_token", refresh_token: s, org: want }) });
   if (!r.ok) {
-    if (j.error === "invalid_grant") { keychain.remove(); forget(); writeJson("tokens.json", {}); }
+    // Revoked or signed out: drop it, unless another sign-in replaced it meanwhile (a long-running vall mcp).
+    if (j.error === "invalid_grant") { forget(); if (session() === s) { keychain.remove(); writeJson("tokens.json", {}); } forget(); }
     return die(j.error_description ?? j.error?.message ?? `accounts: HTTP ${r.status}`, j.error === "invalid_grant" ? 4 : 1);
   }
-  const got: Cached = { token: j.access_token, exp: Math.floor(Date.now() / 1000) + Number(j.expires_in ?? 3600), org: j.org };
+  const got: Cached = { token: j.access_token, exp: Math.floor(Date.now() / 1000) + ttl(Number(j.expires_in ?? 3600)), org: j.org };
   // drop expired entries while we're here
   const next = Object.fromEntries(Object.entries(cache).filter(([, v]) => v.exp > Date.now() / 1000));
   writeJson("tokens.json", { ...next, [key]: got });
