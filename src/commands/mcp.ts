@@ -2,7 +2,7 @@
 // clients that take a bearer: `Authorization: Bearer $(vall token)`).
 // vall mcp [--profile <name>] [--apps a,b] [--read-only] [--org <handle>]: the stdio MCP server (src/mcp/server.ts).
 import { parse, has, str } from "../core/args";
-import { accessToken, session } from "../core/auth";
+import { accessToken, signedIn } from "../core/auth";
 import { die, info, log } from "../core/out";
 import { resolveSettings, userFile } from "../mcp/config";
 import { serveStdio } from "../mcp/server";
@@ -11,7 +11,7 @@ export async function token(argv: string[]) {
   const p = parse(argv);
   if (has(p, "help")) return log("vall token [--org <handle>]\n\nPrints a new access token (1 hour, one org, works with every vAll app's API and MCP) and nothing else.\nExample: curl -H \"Authorization: Bearer $(vall token)\" https://tasks.vall.fyi/api/v1/projects");
   if (p._.length) return die(`vall token takes no arguments (got ${p._[0]})`, 2);
-  if (!session()) return die("Not signed in. Run `vall login`.", 4);
+  if (!signedIn()) return die("Not signed in. Run `vall login` (CI: `vall login --oidc`).", 4);
   const t = await accessToken(true);
   log(t.token);
 }
@@ -42,7 +42,7 @@ export async function mcp(argv: string[]) {
     read_only: has(p, "read-only") ? true : undefined } });
   if (!process.env.VALL_ORG && s.org) process.env.VALL_ORG = s.org; // --org (main.ts) and VALL_ORG win over config files
   // --check: print what it would start with (for people, not agents), then exit
-  if (has(p, "check")) return log(JSON.stringify({ apps: s.apps, org: process.env.VALL_ORG || null, readOnly: s.readOnly, exclude: s.exclude, profile: s.profile ?? null, from: s.sources, signedIn: !!session() }, null, 2));
-  if (!session()) info("vall mcp: not signed in yet; tools will say so until you run `vall login`.");
+  if (has(p, "check")) return log(JSON.stringify({ apps: s.apps, org: process.env.VALL_ORG || null, readOnly: s.readOnly, exclude: s.exclude, profile: s.profile ?? null, from: s.sources, signedIn: signedIn() }, null, 2));
+  if (!signedIn()) info("vall mcp: not signed in yet; tools will say so until you run `vall login`.");
   await serveStdio(s);
 }

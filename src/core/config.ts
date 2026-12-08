@@ -10,7 +10,8 @@ export const configDir = () =>
   (process.platform === "win32" ? join(process.env.APPDATA ?? join(homedir(), "AppData", "Roaming"), "vall")
     : join(process.env.XDG_CONFIG_HOME ?? join(homedir(), ".config"), "vall"));
 
-export type Config = { org?: string; user?: string; store?: "keychain" | "file"; session?: string; lastUpdateCheck?: number };
+export type Config = { org?: string; user?: string; store?: "keychain" | "file"; session?: string; lastUpdateCheck?: number;
+  /** `vall login --oidc`: CI sign-in (auth.ts oidcToken) with these defaults. */ oidc?: { org?: string; rule?: string; apps?: string } };
 
 export function readJson<T>(name: string, fallback: T): T {
   try { return JSON.parse(readFileSync(join(configDir(), name), "utf8")) as T; } catch { return fallback; }

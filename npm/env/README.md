@@ -13,6 +13,14 @@ npx @vall.fyi/env get DATABASE_URL -p shop -e prod
 Commands: `run -- CMD`, `export`, `get KEY`, `ls`, `set KEY=VALUE`, `unset KEY`, `import FILE`, `projects`, `envs`,
 `whoami`. Project and env: `-p`/`-e`, `VALL_ENV_PROJECT`/`VALL_ENV_ENV`, or `.vall-env.json` in the repo.
 
-Credentials: `VALL_ENV_API_KEY`, then `VALL_API_KEY`. Without a key it uses the session `vall login` saved, if any.
+CI without a stored key (GitHub Actions, GitLab, Bitbucket): `--oidc` swaps the pipeline's OIDC identity token for a
+short-lived token; add a rule on accounts.vall.fyi → your org → CI access ([setup](https://vall.fyi/docs/platform/ci-access/)).
+
+```sh
+npx @vall.fyi/env run --oidc -p shop -e prod -- ./deploy.sh   # GitHub: permissions: id-token: write
+                                                              # GitLab: id_tokens: { VALL_ID_TOKEN: { aud: https://accounts.vall.fyi } }
+```
+
+Credentials otherwise: `VALL_ENV_API_KEY`, then `VALL_API_KEY`. Without a key it uses the session `vall login` saved, if any.
 
 Guide: https://vall.fyi/docs/env/guides/ci · Also as a static binary: `curl -fsSL https://vall.fyi/install.sh | sh -s -- --env-only`

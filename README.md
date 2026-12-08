@@ -22,6 +22,7 @@ Docs: https://vall.fyi/docs/platform/cli
 | `login`, `logout`, `whoami` | sign in through the browser (RFC 8628 device code); who and which org commands act as |
 | `org list`, `org use <handle>` | your orgs; the default org for commands (`--org <handle>` or `VALL_ORG` for one command) |
 | `apps` | every vAll app |
+| `ci` | `rules add on off repin rm test`: the org's CI access (OIDC) rules (owners, admins) |
 | `token` | a fresh 1-hour access token for the org on stdout, nothing else: `curl -H "Authorization: Bearer $(vall token)" …` |
 | `mcp` | stdio MCP server for every app (below) |
 | `api <app> [METHOD path]` | list an app's operations (from `/openapi.json`), or call one: `-d json\|@file\|-`, `-q k=v`, `-H 'k: v'`, `-o file`, `-i` |
@@ -102,6 +103,10 @@ JS file where Node or Bun is already installed (most CI images); the binary is f
 
 ## Credentials
 
+0. CI: `vall login --oidc` (or `--oidc` on one command): the pipeline's OIDC identity token (GitHub Actions with
+   `id-token: write`, GitLab `id_tokens: VALL_ID_TOKEN` with `aud: https://accounts.vall.fyi`, Bitbucket `oidc: true`, any
+   CI: `VALL_OIDC_TOKEN`) is exchanged at accounts for a short-lived token for every app the org's **CI access** rule grants
+   (`vall ci` manages rules). `VALL_OIDC_RULE`, `VALL_OIDC_APPS`, `VALL_OIDC_AUDIENCE` override defaults.
 1. `VALL_<APP>_API_KEY`, then `VALL_API_KEY`: an API key (CI, servers). A key belongs to one org and one app — the app
    it was created in — so CI that uses several apps sets one `VALL_<APP>_API_KEY` each.
 2. `vall login`: a session for every app and every org you're in. Accounts gives the CLI a session token (`vk_cli_…`,

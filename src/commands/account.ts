@@ -5,8 +5,13 @@ import { readConfig, writeConfig, writeJson } from "../core/config";
 import { die, info, json, log, table } from "../core/out";
 
 export async function login(argv: string[]) {
-  const p = parse(argv, { bool: ["no-browser"] });
-  if (has(p, "help")) return log("vall login [--org <handle>] [--no-browser]\n\nSigns in through your browser (a one-time code you approve at accounts.vall.fyi/device).\nThe session is kept in your OS keychain when there is one, else in a 0600 file in ~/.config/vall.");
+  const p = parse(argv, { bool: ["no-browser", "oidc"] });
+  if (has(p, "help")) return log("vall login [--org <handle>] [--no-browser]\n\nSigns in through your browser (a one-time code you approve at accounts.vall.fyi/device).\nThe session is kept in your OS keychain when there is one, else in a 0600 file in ~/.config/vall.\n\nvall login --oidc [--org <handle>] [--rule <name>] [--apps env,docs]\n\nCI: exchanges the pipeline's identity token (GitHub Actions with id-token: write, GitLab id_tokens VALL_ID_TOKEN,\nBitbucket oidc: true, or VALL_OIDC_TOKEN) for a short-lived token; every vall command and vall mcp then use it.\nRules: accounts.vall.fyi → your org → CI access. Docs: https://vall.fyi/docs/platform/ci-access/");
+  if (has(p, "oidc")) {
+    const t = await A.oidcLogin({ org: str(p, "org"), rule: str(p, "rule"), apps: str(p, "apps") });
+    const out = { via: "oidc", org: t.org, rule: t.rule, scope: t.scope, expiresAt: new Date(t.exp * 1000).toISOString() };
+    return has(p, "json") ? json(out) : info(`Signed in for CI: ${t.org.name} (${t.org.handle}) · rule ${t.rule?.name ?? "?"} · until ${out.expiresAt.slice(11, 16)} UTC.`);
+  }
   if (A.envKey()) info("Note: VALL_API_KEY is set; commands keep using it until you unset it.");
   const r = await A.login({ browser: !has(p, "no-browser"), org: str(p, "org"), print: info });
   info(`Signed in as ${r.user.email}. Org: ${readConfig().org ?? r.org.handle}${r.store === "file" ? " (session saved in ~/.config/vall/credentials.json, no keychain here)" : ""}.`);
@@ -16,6 +21,11 @@ export async function logout() {
 }
 export async function whoami(argv: string[]) {
   const p = parse(argv);
+  if (A.oidcMode()) {
+    const t = await A.oidcToken();
+    const out = { via: "oidc", org: t.org, rule: t.rule, scope: t.scope, expiresAt: new Date(t.exp * 1000).toISOString() };
+    return has(p, "json") ? json(out) : log(`CI (OIDC) · rule ${t.rule?.name ?? "?"}\norg:     ${t.org.name} (${t.org.handle})\nscopes:  ${t.scope ?? ""}\nuntil:   ${out.expiresAt}`);
+  }
   if (A.envKey()) {
     const out = { via: "api_key", source: process.env.VALL_API_KEY ? "VALL_API_KEY" : "VALL_<APP>_API_KEY", note: "API keys carry one org and one app; the app checks it on each call." };
     return has(p, "json") ? json(out) : log(`Using an API key from ${out.source}.\n${out.note}`);

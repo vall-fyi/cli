@@ -3,6 +3,9 @@
 //   2. The `vall login` session: a refresh token for accounts' CLI device grant, exchanged for an access token (1 h, one org,
 //      works with every app) that is cached in tokens.json per org.
 // Org: --org (sets VALL_ORG), VALL_ORG, `vall org use`, else the org picked when signing in.
+//   0. CI (OIDC, platform/oidc.md): with --oidc / VALL_OIDC=1 or after `vall login --oidc`, the CI's identity token (GitHub
+//      Actions, GitLab id_tokens, Bitbucket, VALL_OIDC_TOKEN) is exchanged at accounts for a short-lived access token that works
+//      with every app the org's CI access rule grants. Cached in oidc.json until it expires; then exchanged again.
 import { hostname } from "node:os";
 import { readConfig, readJson, writeConfig, writeJson } from "./config";
 import * as keychain from "./keychain";
@@ -42,6 +45,7 @@ export const accountsJson = (path: string, init: RequestInit & { body?: string }
 
 /** An access token for the org (cached until a minute before it expires). */
 export async function accessToken(force = false): Promise<Cached> {
+  if (oidcMode()) return oidcToken(force);
   const s = session();
   if (!s) return die("Not signed in. Run `vall login`, or set VALL_API_KEY (an API key from the app's settings) for CI.", 4);
   const want = orgWanted(), key = want || "_default";
@@ -62,8 +66,57 @@ export async function accessToken(force = false): Promise<Cached> {
   return got;
 }
 
+// ---- CI (OIDC) ----
+const truthy = (v?: string) => !!v && !["0", "false", "no", "off"].includes(v.toLowerCase());
+export const oidcMode = () => truthy(process.env.VALL_OIDC) || !!readConfig().oidc;
+export const oidcAudience = () => process.env.VALL_OIDC_AUDIENCE || ACCOUNTS();
+/** The CI's OIDC identity token for vAll: VALL_OIDC_TOKEN, GitLab id_tokens (VALL_ID_TOKEN, VALL_ENV_ID_TOKEN), GitHub Actions
+ *  (requested with our audience; needs `permissions: id-token: write`), Bitbucket (`oidc: true`). */
+export async function ciIdToken(): Promise<{ token: string; source: string }> {
+  for (const v of ["VALL_OIDC_TOKEN", "VALL_ID_TOKEN", "VALL_ENV_ID_TOKEN"]) if (process.env[v]) return { token: process.env[v]!.trim(), source: v };
+  const url = process.env.ACTIONS_ID_TOKEN_REQUEST_URL, rt = process.env.ACTIONS_ID_TOKEN_REQUEST_TOKEN;
+  if (url && rt) {
+    const u = new URL(url);
+    u.searchParams.set("audience", oidcAudience());
+    let r: Response;
+    try { r = await fetch(u, { headers: { authorization: `bearer ${rt}`, accept: "application/json", "user-agent": `vall/${VERSION}` } }); }
+    catch (e) { return die(`Can't reach GitHub's token service: ${(e as Error).message}`); }
+    const j = (await r.json().catch(() => ({}))) as { value?: string };
+    if (!r.ok || !j.value) return die(`GitHub didn't give an identity token (HTTP ${r.status}).`, 4);
+    return { token: j.value, source: "github" };
+  }
+  if (process.env.BITBUCKET_STEP_OIDC_TOKEN) return { token: process.env.BITBUCKET_STEP_OIDC_TOKEN, source: "bitbucket" };
+  if (process.env.GITHUB_ACTIONS) return die("No identity token: add `permissions: id-token: write` to the job.", 4);
+  if (process.env.GITLAB_CI) return die(`No identity token: add \`id_tokens: { VALL_ID_TOKEN: { aud: ${oidcAudience()} } }\` to the job.`, 4);
+  return die("No CI identity token found (GitHub Actions with id-token: write, GitLab VALL_ID_TOKEN, Bitbucket oidc: true, or VALL_OIDC_TOKEN).", 4);
+}
+type OidcCfg = { org?: string; rule?: string; apps?: string };
+/** A short-lived access token from accounts' OIDC exchange, cached per org until a minute before it expires. */
+export async function oidcToken(force = false): Promise<Cached & { rule?: { id: string; name: string }; scope?: string }> {
+  const cfg: OidcCfg = typeof readConfig().oidc === "object" ? readConfig().oidc as OidcCfg : {};
+  const org = process.env.VALL_ORG || cfg.org || "", key = org || "_default";
+  const cache = readJson<Record<string, Cached & { rule?: { id: string; name: string }; scope?: string }>>("oidc.json", {});
+  const hit = cache[key];
+  if (!force && hit && hit.exp - Math.min(60, ttl(3600) / 2) > Date.now() / 1000) return hit;
+  const id = await ciIdToken();
+  const { r, j } = await accounts("/oidc/exchange", { method: "POST", headers: { "content-type": "application/json" },
+    body: JSON.stringify({ token: id.token, org: org || undefined, rule: process.env.VALL_OIDC_RULE || cfg.rule || undefined, apps: process.env.VALL_OIDC_APPS || cfg.apps || undefined }) });
+  if (!r.ok || !j.access_token) return die(`CI sign-in refused: ${j.error?.message ?? `HTTP ${r.status}`}`, r.status >= 500 ? 1 : 4);
+  const got = { token: j.access_token as string, exp: Math.floor(Date.now() / 1000) + ttl(Number(j.expires_in ?? 900)), org: j.org as OrgRef, rule: j.rule, scope: j.scope };
+  writeJson("oidc.json", { ...Object.fromEntries(Object.entries(cache).filter(([, v]) => v.exp > Date.now() / 1000)), [key]: got });
+  return got;
+}
+export async function oidcLogin(o: OidcCfg) {
+  writeConfig({ oidc: o });
+  writeJson("oidc.json", {});
+  return oidcToken(true);
+}
+/** Signed in some way: a `vall login` session or CI (OIDC). */
+export const signedIn = () => oidcMode() || !!session();
+
 /** The bearer for one app. */
-export async function bearer(app: string, force = false): Promise<{ token: string; via: "api_key" | "session"; org?: OrgRef }> {
+export async function bearer(app: string, force = false): Promise<{ token: string; via: "api_key" | "session" | "oidc"; org?: OrgRef }> {
+  if (oidcMode()) { const t = await oidcToken(force); return { token: t.token, via: "oidc", org: t.org }; }
   const k = envKey(app);
   if (k) return { token: k, via: "api_key" };
   if (!session()) return die(`Not signed in. Run \`vall login\`, or set ${keyVar(app)} (an API key from ${app}'s Settings → API keys) for CI.`, 4);
@@ -105,8 +158,10 @@ export async function logout() {
   keychain.remove();
   forget();
   writeJson("tokens.json", {});
-  writeConfig({ user: undefined, session: undefined, store: undefined });
-  return !!s;
+  const ci = !!readConfig().oidc;
+  writeJson("oidc.json", {});
+  writeConfig({ user: undefined, session: undefined, store: undefined, oidc: undefined });
+  return !!s || ci;
 }
 
 export async function me() {

@@ -2,6 +2,7 @@
 // vall: one command line for every vAll app. Each app is a subcommand; `vall api` reaches any app through its /openapi.json.
 import { apps, login, logout, org, whoami } from "./commands/account";
 import { apiCmd } from "./commands/api";
+import { ci } from "./commands/ci";
 import { mcp, token } from "./commands/mcp";
 import { update } from "./commands/update";
 import { env } from "./apps/env";
@@ -13,7 +14,7 @@ import { pass } from "./apps/pass";
 import { pilot } from "./apps/pilot";
 import { shots } from "./apps/shots";
 import { tasks } from "./apps/tasks";
-import { UsageError } from "./core/args";
+import { takeOidcFlag, UsageError } from "./core/args";
 import { CliError, info, log } from "./core/out";
 import { VERSION } from "./version";
 
@@ -27,6 +28,7 @@ Account
   apps                  every vAll app
   token                 a fresh 1-hour access token (stdout only)         curl -H "Authorization: Bearer $(vall token)" …
   mcp                   MCP server for Claude Code, Codex, …              claude mcp add vall -- vall mcp
+  ci                    CI access rules (OIDC; owners, admins)           vall ci rules
 
 Apps
   env                   variables into processes, CI and .env files      vall env run -- npm start
@@ -45,11 +47,12 @@ Other
   version               print the version
 
 Global: --org <handle> (or VALL_ORG) runs one command in another org; --json prints raw JSON.
-CI and servers: VALL_API_KEY (or VALL_<APP>_API_KEY), an API key from the app's settings; it belongs to one org and app.
+CI: vall login --oidc (or --oidc on one command): the pipeline's identity token, no stored secret (accounts → Org → CI access).
+Servers: VALL_API_KEY (or VALL_<APP>_API_KEY), an API key from the app's settings; it belongs to one org and app.
 Docs: https://vall.fyi/docs/platform/cli`;
 
 const COMMANDS: Record<string, (argv: string[]) => Promise<unknown>> = {
-  login, logout: () => logout(), whoami, org, orgs: (a) => org(["list", ...a]), apps, api: apiCmd, update, token, mcp,
+  login, logout: () => logout(), whoami, ci, org, orgs: (a) => org(["list", ...a]), apps, api: apiCmd, update, token, mcp,
   env, flags, hooks, links, notify, pass, pilot, shots, tasks,
   version: async () => log(VERSION), help: async () => log(HELP),
 };
@@ -63,6 +66,7 @@ export async function main(argv: string[]) {
     process.env.VALL_ORG = v;
     argv = [...argv.slice(0, i), ...argv.slice(i + (argv[i]!.includes("=") ? 1 : 2))];
   }
+  if (argv[0] !== "login") argv = takeOidcFlag(argv);
   const [cmd, ...rest] = argv;
   if (!cmd || cmd === "-h" || cmd === "--help") { log(HELP); return 0; }
   if (cmd === "-v" || cmd === "--version") { log(VERSION); return 0; }

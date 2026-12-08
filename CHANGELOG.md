@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.3.0 (2026-12-08)
+
+- CI access (OIDC): `vall login --oidc [--org] [--rule] [--apps]` and `--oidc` on any command (`vall-env run|pull|export --oidc`)
+  exchange the pipeline's identity token (GitHub Actions, GitLab `VALL_ID_TOKEN`, Bitbucket, `VALL_OIDC_TOKEN`) at accounts
+  for a short-lived token for every app the org's rule grants; `vall token`, `vall whoami` and `vall mcp` use it too. Cached
+  in `oidc.json` (0600) for the job.
+- `vall ci rules|add|on|off|repin|rm|test`: the org's CI access rules (owners and admins).
+- `vall-env pull`: same as `export`.
+
 ## 0.2.0 (2026-12-08)
 
 - `vall token [--org]`: prints a fresh 1-hour access token (stdout only) for any app's REST API or MCP endpoint.

@@ -3,9 +3,9 @@
 // (src/apps/env.ts and src/core/); built two ways by scripts/build.sh:
 //   dist/env/vall-env.mjs         one JS file for Node ≥ 18 or Bun (npm @vall.fyi/env: npx @vall.fyi/env run -- …)
 //   dist/release/vall-env-<os>-<arch>   a compiled binary (bun build --compile) next to vall's
-// Credentials: VALL_ENV_API_KEY or VALL_API_KEY (no login, no keychain needed), else the session `vall login` left.
+// Credentials: --oidc in CI (no secret at all), VALL_ENV_API_KEY or VALL_API_KEY (no login, no keychain needed), else the session `vall login` left.
 import { env } from "./apps/env";
-import { UsageError } from "./core/args";
+import { takeOidcFlag, UsageError } from "./core/args";
 import { CliError, info, log } from "./core/out";
 import { VERSION } from "./version";
 
@@ -17,6 +17,7 @@ export async function main(argv: string[]) {
     process.env.VALL_ORG = v;
     argv = [...argv.slice(0, i), ...argv.slice(i + (argv[i]!.includes("=") ? 1 : 2))];
   }
+  argv = takeOidcFlag(argv);
   if (argv[0] === "-v" || argv[0] === "--version" || argv[0] === "version") { log(VERSION); return 0; }
   if (argv[0] === "help") argv = ["--help"];
   try {

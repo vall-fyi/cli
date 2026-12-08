@@ -28,7 +28,7 @@ export async function request(app: string, method: string, path: string, o: Req 
   };
   let { res, via } = await send(false);
   // A cached access token can be revoked (signed out elsewhere, org left): get a fresh one once.
-  if (res.status === 401 && via === "session") ({ res } = await send(true));
+  if (res.status === 401 && (via === "session" || via === "oidc")) ({ res } = await send(true));
   return res;
 }
 

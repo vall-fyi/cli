@@ -28,3 +28,11 @@ export function parse(argv: string[], spec: Spec = {}): Parsed {
 export class UsageError extends Error {}
 export const str = (p: Parsed, name: string) => (typeof p.f[name] === "string" ? (p.f[name] as string) : undefined);
 export const has = (p: Parsed, name: string) => p.f[name] !== undefined && p.f[name] !== "false";
+
+/** --oidc (before any "--"): CI sign-in for this command (auth.ts oidcToken). */
+export function takeOidcFlag(argv: string[]) {
+  const end = argv.indexOf("--"), i = argv.findIndex((a, k) => a === "--oidc" && (end < 0 || k < end));
+  if (i < 0) return argv;
+  process.env.VALL_OIDC = "1";
+  return [...argv.slice(0, i), ...argv.slice(i + 1)];
+}

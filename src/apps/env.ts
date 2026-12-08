@@ -4,7 +4,7 @@ import { existsSync, readFileSync, writeFileSync, appendFileSync } from "node:fs
 import { dirname, join, relative, resolve } from "node:path";
 import { parse, has, str } from "../core/args";
 import { api, appUrl, errorText, request, Unreachable } from "../core/http";
-import { envKey } from "../core/auth";
+import { envKey, oidcMode } from "../core/auth";
 import { CliError, die, info, log, table } from "../core/out";
 import { exec, promptHidden, promptLine, readText, run } from "../core/sys";
 import * as cache from "./env-cache";
@@ -19,7 +19,7 @@ const help = (prog: string) => `${prog} <command> [-p project] [-e env]
   set KEY                           the value from a hidden prompt, or stdin when piped (keeps it out of shell history)
   set --generate N KEY              the server picks a random value (never shown)
   unset KEY …                       delete variables
-  export [-f FORMAT] [-o FILE]      the environment as dotenv (default), shell (eval "$(…)"), json, or example (keys only);
+  export|pull [-f FORMAT] [-o FILE] the environment as dotenv (default), shell (eval "$(…)"), json, or example (keys only);
                                     -o writes FILE (0600; --force to replace) and adds it to .gitignore in a git repo
   import FILE                       import a .env file (- for stdin; --config imports as config)
   run [--no-cache] -- CMD [ARGS …]  run a command with the variables injected
@@ -32,7 +32,8 @@ const help = (prog: string) => `${prog} <command> [-p project] [-e env]
 
 Project and env, highest first: -p/-e, VALL_ENV_PROJECT / VALL_ENV_ENV, .vall-env.json ({"project": "…", "env": "…"})
 in this or a parent directory. Env defaults to dev.
-Credentials: VALL_ENV_API_KEY or VALL_API_KEY (an API key from Env → Settings → API keys; CI, servers), else \`vall login\`.
+Credentials: --oidc (CI: the pipeline's identity token, exchanged at accounts; Org → CI access), VALL_ENV_API_KEY or
+VALL_API_KEY (an API key from Env → Settings → API keys), else \`vall login\`.
 Offline: with an API key, run and export keep an encrypted copy of the values and use it when Env can't be reached
 (VALL_ENV_CACHE_TTL, default 72h, 0 = off; VALL_ENV_CACHE_DIR; --no-cache).`;
 
@@ -82,7 +83,7 @@ export async function env(argv: string[], prog = "vall env") {
     }
   };
   const values = async () => {
-    const key = envKey("env");
+    const key = !oidcMode() && envKey("env");
     const w = key && !has(p, "no-cache") ? { url: appUrl("env"), project: needProject(), env: envName, key } : null;
     const offline = (why: string) => { const c = w && cache.read(w); if (!c) return null; info(`${prog}: ${why}; using cached values from ${cache.ago(c.age)} ago`); return c.vars; };
     let res: Response;
@@ -148,6 +149,7 @@ export async function env(argv: string[], prog = "vall env") {
       for (const k of args) { await sys(() => api("env", "DELETE", envPath(`/vars/${enc(k)}`))); log(`${k} deleted`); }
       return;
     }
+    case "pull":
     case "export": {
       const fmt = str(p, "format") ?? "dotenv", out = str(p, "out");
       if (!["dotenv", "shell", "json", "example"].includes(fmt)) return die(`--format: dotenv, shell, json or example`, 2);
