@@ -210,6 +210,7 @@ try {
     rmSync(repo, { recursive: true, force: true });
 
     // token refresh: a 4 s token lifetime, and a revoked cached token
+    writeFileSync(join(CFG, "tokens.json"), "{}"); // no 1-hour token cached from above
     const tr = mcpClient(["--apps", "tasks"], { env: { VALL_TOKEN_TTL: "4" } });
     await tr.init();
     const tok = () => JSON.stringify(jsonOf(readFileSync(join(CFG, "tokens.json"), "utf8")));
@@ -434,8 +435,8 @@ try {
     const n = Bun.spawnSync(["node", join(nm, "node_modules/@vall.fyi/cli/bin/vall.js"), "--version"], { env: ENV });
     ok(n.exitCode === 0 && n.stdout.toString().trim() === readFileSync(join(REL, "VERSION"), "utf8").trim(), "npm launcher runs the platform binary");
     const reg = Bun.serve({ port: 0, fetch: () => Response.json({ name: "@vall.fyi/cli", version: "99.0.0" }) });
-    const u = Bun.spawnSync([join(nm, "node_modules/@vall.fyi/cli-linux-x64/bin/vall"), "update", "--check"], { env: { ...ENV, VALL_NPM_REGISTRY: `http://127.0.0.1:${reg.port}` } });
-    ok(u.exitCode === 0 && /99\.0\.0 is available/.test(u.stdout.toString()), "update from an npm install checks the npm registry");
+    const u = await txt(spawn([join(nm, "node_modules/@vall.fyi/cli-linux-x64/bin/vall"), "update", "--check"], { env: { ...ENV, VALL_NPM_REGISTRY: `http://127.0.0.1:${reg.port}` }, stdout: "pipe", stderr: "pipe" }) as any);
+    ok(u.code === 0 && /99\.0\.0 is available/.test(u.out), `update from an npm install checks the npm registry (${u.out.trim().slice(0, 120)})`);
     reg.stop(true);
     const envTgz = join(npmDir, `vall.fyi-env-${readFileSync(join(REL, "VERSION"), "utf8").trim()}.tgz`), envTo = join(nm, "node_modules/@vall.fyi/env");
     Bun.spawnSync(["mkdir", "-p", envTo]);
