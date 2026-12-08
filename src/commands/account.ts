@@ -51,7 +51,7 @@ export async function apps(argv: string[]) {
   const p = parse(argv);
   const r = await fetch("https://ui.vall.fyi/registry.json").then((x) => x.json() as any).catch(() => null);
   if (!r) return die("Can't reach ui.vall.fyi/registry.json.");
-  const list = (r.apps as any[]).map((a) => ({ id: a.id, name: a.name, url: a.url, tagline: a.tagline ?? "" }));
+  const list = (r.apps as any[]).map((a) => ({ id: a.id, name: a.name, url: a.url, tagline: a.tagline ?? a.summary ?? "" }));
   if (has(p, "json")) return json(list);
   table(list.map((a) => [a.id, a.name, a.tagline]), ["APP", "NAME", ""]);
   log("\nEvery app: vall api <app> (its operations), vall api <app> GET /path. Built-in commands: vall help.");
