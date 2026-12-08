@@ -62,7 +62,8 @@ if [ -z "$dir" ]; then
 fi
 mkdir -p "$dir" || fail "can't create $dir"
 mv -f "$tmp/$name" "$dir/$name" || fail "can't write $dir/$name (set VALL_INSTALL_DIR, or run with sudo)"
-say "Installed $name $("$dir/$name" --version) to $dir/$name"
+v=$("$dir/$name" --version 2>/dev/null) || { rm -f "$dir/$name"; fail "$asset doesn't run on this system (musl-based Linux such as Alpine isn't supported yet: use a glibc image)"; }
+say "Installed $name $v to $dir/$name"
 case ":$PATH:" in
   *":$dir:"*) ;;
   *) say "Add $dir to your PATH:  export PATH=\"$dir:\$PATH\"" ;;

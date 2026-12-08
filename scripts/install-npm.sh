@@ -88,9 +88,10 @@ if ! v=$("$vall" --version 2>/dev/null); then
   fail "installed, but $vall doesn't start"
 fi
 say "Installed vall $v ($vall)."
+vdir=$(dirname "$vall")
 case ":$PATH:" in
-  *":$bindir:"*) ;;
-  *) say "Add $bindir to your PATH:  export PATH=\"$bindir:\$PATH\"" ;;
+  *":$vdir:"*) ;;
+  *) say "Add $vdir to your PATH:  export PATH=\"$vdir:\$PATH\"" ;;
 esac
 say "Next: vall login, then connect your agent: claude mcp add vall -- vall mcp"
 "$vall" --version
