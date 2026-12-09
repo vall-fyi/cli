@@ -23,12 +23,9 @@ export class NoMcp extends Error {}
 
 /** The MCP name of an app's tool: <app>_<tool>, only [A-Za-z0-9_-], at most 64 characters (Claude Code and Codex check). */
 export const toolName = (app: string, name: string) => `${app}_${name.replace(/[^A-Za-z0-9_-]/g, "_")}`.slice(0, 64);
-/** Same rule as the platform's read-only teams (sdk readonly.ts): the first word of the name is a read verb. */
-const READ_VERBS = new Set(["list", "get", "search", "read", "find", "show", "describe", "query", "export", "count", "stats", "view", "fetch", "lookup",
-  "whoami", "me", "status", "preview", "download", "history", "usage", "info", "check", "inspect", "explain", "summarize", "validate", "diff", "compare"]);
-export const readsByName = (name: string) => READ_VERBS.has((name.split(".").at(-1) ?? "").split(/[_\-\s]|(?=[A-Z])/)[0]!.toLowerCase());
-/** A tool only reads: its readOnlyHint, or (when the app doesn't say) its name. */
-export const isReadOnly = (t: Tool) => typeof t.annotations?.readOnlyHint === "boolean" ? t.annotations.readOnlyHint : readsByName(t.name);
+/** A tool only reads when its app says so (readOnlyHint). Every vAll app annotates its tools (scripts/contract-check.ts checks);
+ *  a tool without the hint counts as a write, so --read-only hides it. */
+export const isReadOnly = (t: Tool) => t.annotations?.readOnlyHint === true;
 
 const text = (s: string, isError = false) => ({ content: [{ type: "text", text: s }], ...(isError ? { isError: true } : {}) });
 const RO = { readOnlyHint: true, openWorldHint: false };

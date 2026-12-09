@@ -18,7 +18,7 @@ const ORGS: Record<string, string> = { acme: "1", other: "2" };
 const TASKS = [
   { name: "list_tasks", description: "Tasks with filters", inputSchema: { type: "object", properties: {} }, annotations: { readOnlyHint: true } },
   { name: "create_task", description: "Create a task in a project", inputSchema: { type: "object", properties: { title: { type: "string" } } }, annotations: { readOnlyHint: false } },
-  { name: "tasks.search", description: "Search tasks by text", inputSchema: { type: "object" } }, // no annotations: read by name
+  { name: "tasks.search", description: "Search tasks by text", inputSchema: { type: "object" } }, // no annotations: counts as a write
   { name: "delete_all", description: "Delete every task", inputSchema: { type: "object" } }, // no annotations: write by name
 ];
 const NOTIFY = [
@@ -113,7 +113,7 @@ test("naming and read-only rules", () => {
   expect(toolName("x", "a".repeat(100)).length).toBe(64);
   expect(isReadOnly({ name: "delete_x", annotations: { readOnlyHint: true } })).toBe(true); // the app's hint wins
   expect(isReadOnly({ name: "list_x", annotations: { readOnlyHint: false } })).toBe(false);
-  expect(isReadOnly({ name: "getUsage" })).toBe(true);
+  expect(isReadOnly({ name: "getUsage" })).toBe(false); // no hint: a write (fail closed)
   expect(isReadOnly({ name: "send_notification" })).toBe(false);
   expect(globMatch("*_delete_*", "tasks_delete_all")).toBe(true);
   expect(globMatch("tasks_*", "notify_send")).toBe(false);
@@ -189,7 +189,7 @@ test("read-only profile hides writes; exclude; repo config preloads; precedence 
   writeFileSync(`${T}/cfg/mcp.toml`, `[profiles.ro]\napps = ["tasks"]\nread_only = true\n\n[profiles.dev]\napps = ["tasks", "notify"]\nexclude = ["*_delete_*"]\norg = "other"\n`);
   let c = client(["--profile", "ro"]);
   await c.init();
-  expect(await c.names()).toEqual([...EXPLORE, "tasks_list_tasks", "tasks_tasks_search"]);
+  expect(await c.names()).toEqual([...EXPLORE, "tasks_list_tasks"]); // tasks.search has no readOnlyHint: hidden (fail closed)
   expect((await c.call("tasks_create_task")).isError).toBe(true);
   expect(c.textOf(await c.call("vall_find_tool", { query: "task" }))).not.toContain("create_task");
   await c.close();
