@@ -185,6 +185,18 @@ test("explore mode: only vall_* tools; apps, find, enable/disable with list_chan
   expect(await c.close()).toBe(0);
 });
 
+test("a call right after vall_enable reaches the new app without listing again", async () => {
+  const c = client([]);
+  await c.init();
+  await c.call("vall_enable", { app: "tasks" });
+  expect((await c.call("tasks_list_tasks")).isError).toBeFalsy(); // no tools/list in between
+  expect((await c.call("tasks_nope")).isError).toBe(true);
+  await c.call("vall_enable", { app: "notify" });
+  expect((await c.call("notify_list_destinations")).isError).toBeFalsy();
+  expect(calls.at(-1)).toMatchObject({ app: "notify", name: "list_destinations" });
+  expect(await c.close()).toBe(0);
+});
+
 test("read-only profile hides writes; exclude; repo config preloads; precedence flags > repo > profile", async () => {
   writeFileSync(`${T}/cfg/mcp.toml`, `[profiles.ro]\napps = ["tasks"]\nread_only = true\n\n[profiles.dev]\napps = ["tasks", "notify"]\nexclude = ["*_delete_*"]\norg = "other"\n`);
   let c = client(["--profile", "ro"]);

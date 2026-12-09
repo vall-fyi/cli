@@ -178,7 +178,8 @@ export function createServer(o: { settings: Resolved; backend: Backend; notify: 
       case "vall_disable": return enable(args, false);
       case "vall_use_org": return useOrg(args);
     }
-    if (!routes.size && enabled.size) await toolsList();
+    // routes are rebuilt on tools/list; a client that calls right after vall_enable without listing again still gets the new tools
+    if (!routes.has(name) && enabled.size) await toolsList();
     const r = routes.get(name);
     if (!r) {
       const app = name.split("_")[0]!;
