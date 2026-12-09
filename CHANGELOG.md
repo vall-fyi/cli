@@ -1,6 +1,6 @@
 # Changelog
 
-## 0.3.0 (2026-12-08)
+## 0.3.0 (2026-12-09)
 
 - CI access (OIDC): `vall login --oidc [--org] [--rule] [--apps]` and `--oidc` on any command (`vall-env run|pull|export --oidc`)
   exchange the pipeline's identity token (GitHub Actions, GitLab `VALL_ID_TOKEN`, Bitbucket, `VALL_OIDC_TOKEN`) at accounts
@@ -8,6 +8,8 @@
   in `oidc.json` (0600) for the job.
 - `vall ci rules|add|on|off|repin|rm|test`: the org's CI access rules (owners and admins).
 - `vall-env pull`: same as `export`.
+- `vall mcp --read-only` trusts each tool's `readOnlyHint` only (every vAll app annotates its tools); a tool without it counts as a write.
+- `vall mcp`: a call right after `vall_enable` reaches the new app's tools even when the client doesn't list tools again.
 
 ## 0.2.0 (2026-12-08)
 
