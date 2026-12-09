@@ -128,6 +128,28 @@ try {
   const bad = await vall(["tasks", "show", `${KEY}-999`]);
   ok(bad.code === 1 && /tasks:/.test(bad.err), "API errors come through with the app's message");
 
+  // ---- files: upload, list, share with a password, download, upload request, delete ----
+  {
+    const fdir = mkdtempSync(join(tmpdir(), "vall-files-e2e-")), src = join(fdir, `cli-${KEY}.txt`);
+    writeFileSync(src, `hello from the CLI ${KEY}\n`);
+    const up = jsonOf((await vall(["files", "upload", src, "--expires", "1d", "--json"])).out);
+    ok(up?.id && /^https:\/\/files\.vall\.fyi\//.test(up.downloadUrl), "files upload → a file and its link");
+    ok((await vall(["files", "ls", "-q", `cli-${KEY}`])).out.includes(`cli-${KEY}.txt`), "files ls finds it");
+    const sh = jsonOf((await vall(["files", "share", String(up?.id), "--password", `pw-${KEY}`, "--expires", "1d", "--json"])).out);
+    ok(sh?.url && sh.password === true, "files share --password → a protected link");
+    const locked = await fetch(sh?.url ?? "https://files.vall.fyi/", { headers: { accept: "application/octet-stream" }, redirect: "manual" });
+    ok(locked.status === 401, `the link wants the password (${locked.status})`);
+    const out = join(fdir, "back.txt");
+    const g = await vall(["files", "get", String(up?.id), "-o", out]);
+    ok(g.code === 0 && existsSync(out) && readFileSync(out, "utf8") === `hello from the CLI ${KEY}\n`, "files get downloads the bytes");
+    const rq = jsonOf((await vall(["files", "request", `CLI ${KEY}`, "--expires", "1d", "--max-files", "2", "--json"])).out);
+    ok(/^https:\/\/files\.vall\.fyi\/r\//.test(rq?.url ?? "") && rq.maxFiles === 2, "files request → a public upload link");
+    ok((await vall(["files", "requests"])).out.includes(`CLI ${KEY}`), "files requests lists it");
+    if (rq?.id) await vall(["api", "files", "DELETE", `/api/requests/${rq.id}`]);
+    ok((await vall(["files", "rm", String(up?.id), "--forever"])).code === 0, "files rm --forever");
+    rmSync(fdir, { recursive: true, force: true });
+  }
+
   // ---- vall token: a bearer for any app's REST ----
   {
     const t = await vall(["token"]);

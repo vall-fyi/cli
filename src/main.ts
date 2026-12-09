@@ -6,6 +6,7 @@ import { ci } from "./commands/ci";
 import { mcp, token } from "./commands/mcp";
 import { update } from "./commands/update";
 import { env } from "./apps/env";
+import { files } from "./apps/files";
 import { flags } from "./apps/flags";
 import { hooks } from "./apps/hooks";
 import { links } from "./apps/links";
@@ -32,6 +33,7 @@ Account
 
 Apps
   env                   variables into processes, CI and .env files      vall env run -- npm start
+  files                 upload any size, share, upload requests           vall files upload big.iso --link
   flags                 feature flags                                    vall flags set new-ui on -p web
   hooks                 forward live webhooks to localhost               vall hooks listen hk_… --forward http://localhost:3000
   links                 short links, stats, receipts                     vall links shorten https://example.com --tags launch
@@ -53,7 +55,7 @@ Docs: https://vall.fyi/docs/platform/cli`;
 
 const COMMANDS: Record<string, (argv: string[]) => Promise<unknown>> = {
   login, logout: () => logout(), whoami, ci, org, orgs: (a) => org(["list", ...a]), apps, api: apiCmd, update, token, mcp,
-  env, flags, hooks, links, notify, pass, pilot, shots, tasks,
+  env, files, flags, hooks, links, notify, pass, pilot, shots, tasks,
   version: async () => log(VERSION), help: async () => log(HELP),
 };
 
