@@ -321,7 +321,7 @@ try {
   const sdkKey = async (base: string, name: string, preset?: string) => {
     await page.goto(`${base}/settings/api-keys`);
     await page.fill("#ak-name", name);
-    if (preset) await Promise.all([page.waitForNavigation(), page.click(`form[data-access-picker] button[name=preset][value=${preset}]`)]);
+    if (preset) { await page.check(`form[data-access-picker] input[name=access][value="preset:${preset}"]`); await Promise.all([page.waitForNavigation(), page.click("form[data-access-picker] button[type=submit]")]); }
     else {
       await page.locator("input[name=access][value=custom]").check();
       for (const box of await page.locator("input[name=scope]").all()) await box.check();
