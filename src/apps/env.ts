@@ -18,6 +18,8 @@ const help = (prog: string) => `${prog} <command> [-p project] [-e env]
   set KEY=VALUE …                   create or update (secret; --config for plain config)
   set KEY                           the value from a hidden prompt, or stdin when piped (keeps it out of shell history)
   set --generate N KEY              the server picks a random value (never shown)
+  set --sealed KEY …                seal it: only the CLI and API keys read it from then on (never a browser)
+  seal KEY …                        seal existing secrets (can't be undone)
   unset KEY …                       delete variables
   export|pull [-f FORMAT] [-o FILE] the environment as dotenv (default), shell (eval "$(…)"), json, or example (keys only);
                                     -o writes FILE (0600; --force to replace) and adds it to .gitignore in a git repo
@@ -37,7 +39,8 @@ VALL_API_KEY (an API key from Env → Settings → API keys), else \`vall login\
 Offline: with an API key, run and export keep an encrypted copy of the values and use it when Env can't be reached
 (VALL_ENV_CACHE_TTL, default 72h, 0 = off; VALL_ENV_CACHE_DIR; --no-cache).`;
 
-type Var = { key: string; secret: boolean; value: string | null; version: number };
+type Var = { key: string; secret: boolean; sealed?: boolean; value: string | null; version: number };
+const kindOf = (v: Var) => (v.sealed ? "sealed" : v.secret ? "secret" : "config");
 const enc = encodeURIComponent;
 const list = <T>(x: any): T[] => (Array.isArray(x) ? x : x?.data ?? []);
 const SYSTEM = "vall-keys";
@@ -65,7 +68,7 @@ function gitignore(file: string) {
 /** `vall env …`; also the whole of `vall-env` (src/env-main.ts), which passes prog = "vall-env". */
 export async function env(argv: string[], prog = "vall env") {
   const HELP = help(prog);
-  const p = parse(argv, { bool: ["config", "values", "force", "no-cache", "no-gitignore"], alias: { p: "project", e: "env", v: "values", f: "format", o: "out" } });
+  const p = parse(argv, { bool: ["config", "values", "force", "no-cache", "no-gitignore", "sealed"], alias: { p: "project", e: "env", v: "values", f: "format", o: "out" } });
   const [cmd, ...args] = p._;
   if (has(p, "help") || (!cmd && !p.rest)) return log(HELP);
   const file = repoFile();
@@ -117,8 +120,8 @@ export async function env(argv: string[], prog = "vall env") {
     case "ls": {
       const vs = list<Var>(await api("env", "GET", envPath("/vars"), { query: { values: has(p, "values") ? 1 : undefined, reason: has(p, "values") ? str(p, "reason") : undefined } }));
       if (has(p, "json")) return log(JSON.stringify(vs, null, 2));
-      if (has(p, "values")) return table(vs.map((v) => [v.key, v.secret ? "secret" : "config", `v${v.version}`, v.value ?? ""]));
-      return table(vs.map((v) => [v.key, v.secret ? "secret" : v.value ?? "config", `v${v.version}`]));
+      if (has(p, "values")) return table(vs.map((v) => [v.key, kindOf(v), `v${v.version}`, v.value ?? ""]));
+      return table(vs.map((v) => [v.key, v.secret ? kindOf(v) : v.value ?? "config", `v${v.version}`]));
     }
     case "get": {
       if (args.length !== 1) return die(`${prog} get KEY`, 2);
@@ -133,6 +136,7 @@ export async function env(argv: string[], prog = "vall env") {
       if (!gen && bare.length && args.length > 1) return die(`${bare[0]}: expected KEY=VALUE (a bare KEY reads its value from a prompt or stdin, one at a time)`, 2);
       for (const a of args) {
         const i = a.indexOf("="), body: Record<string, unknown> = { secret: !has(p, "config") };
+        if (has(p, "sealed")) { if (has(p, "config")) return die("--sealed is for secrets, not --config", 2); body.sealed = true; }
         if (gen > 0 && i >= 0) return die("--generate takes KEY, not KEY=VALUE", 2);
         if (gen > 0) body.generate = gen;
         else if (i >= 0) body.value = a.slice(i + 1);
@@ -140,7 +144,15 @@ export async function env(argv: string[], prog = "vall env") {
         else body.value = (await readText("-")).replace(/\r?\n$/, "");
         const key = i < 0 ? a : a.slice(0, i);
         const r = await sys(() => api("env", "PUT", envPath(`/vars/${enc(key)}`), { body }));
-        log(`${key} set (v${r.version})`);
+        log(`${key} set (v${r.version}${r.sealed ? ", sealed" : ""})`);
+      }
+      return;
+    }
+    case "seal": {
+      if (!args.length) return die(`${prog} seal KEY …`, 2);
+      for (const k of args) {
+        const r = await sys(() => api("env", "POST", envPath(`/vars/${enc(k)}/seal`)));
+        log(r.changed === false ? `${k} was sealed already` : `${k} sealed`);
       }
       return;
     }

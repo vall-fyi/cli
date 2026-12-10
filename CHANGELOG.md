@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+
+- `vall env set --sealed KEY` and `vall env seal KEY …`: sealed secrets are read only by the CLI and API keys (never in a
+  browser or over MCP); one-way. `ls` marks them `sealed`.
+
 ## 0.3.0 (2026-12-09)
 
 - CI access (OIDC): `vall login --oidc [--org] [--rule] [--apps]` and `--oidc` on any command (`vall-env run|pull|export --oidc`)
