@@ -45,16 +45,21 @@ export const EXPLORE: Tool[] = [
     annotations: { readOnlyHint: true, idempotentHint: true, openWorldHint: false, title: "Switch org" } },
 ];
 
+const TOOLS_TTL = Math.max(1_000, Number(process.env.VALL_MCP_TOOLS_TTL_MS ?? 300_000));
 export function createServer(o: { settings: Resolved; backend: Backend; notify: (msg: object) => void; log?: (s: string) => void }) {
   const { backend, settings } = o;
   const log = o.log ?? (() => {});
   const enabled = new Set(settings.apps);
-  let lists = new Map<string, Promise<Listed>>();
+  // An app's tool list is kept TOOLS_TTL (VALL_MCP_TOOLS_TTL_MS, default 5 min), then read again: an app deploy that adds a tool or a
+  // parameter reaches a long-running session (2026-12-12: a client kept get_job without `wait` for hours). Loaded apps are re-read in
+  // the background on the same beat and a changed list sends notifications/tools/list_changed.
+  let lists = new Map<string, { at: number; p: Promise<Listed> }>();
   let registry: Promise<AppInfo[]> | null = null;
   let routes = new Map<string, { app: string; name: string }>(); // exposed name → app + the app's own name
 
   const listed = (app: string) => {
-    let p = lists.get(app);
+    const hit = lists.get(app);
+    let p = hit && Date.now() - hit.at < TOOLS_TTL ? hit.p : undefined;
     if (!p) {
       p = (async (): Promise<Listed> => {
         try {
@@ -70,10 +75,25 @@ export function createServer(o: { settings: Resolved; backend: Backend; notify: 
           return { error: (e as Error).message, noMcp: e instanceof NoMcp };
         }
       })();
-      lists.set(app, p);
+      lists.set(app, { at: Date.now(), p });
     }
     return p;
   };
+  /** Re-reads the loaded apps' lists; true when one changed (the client is told to list again). */
+  async function refresh() {
+    let diff = false;
+    for (const app of [...enabled]) {
+      const before = lists.get(app);
+      const old = before ? JSON.stringify(await before.p) : null;
+      lists.delete(app);
+      const now = await listed(app);
+      if ("error" in now && before) { lists.set(app, before); continue; } // keep the last good list while an app is briefly down
+      if (old !== JSON.stringify(now)) diff = true;
+    }
+    if (diff) changed();
+    return diff;
+  }
+  if (TOOLS_TTL < 86_400_000) setInterval(() => { refresh().catch(() => {}); }, TOOLS_TTL).unref?.();
   /** The tools of one app as this server exposes them (renamed, read-only / exclude rules applied). */
   const exposed = (app: string, tools: Tool[]) => tools
     .filter((t) => !settings.readOnly || isReadOnly(t))
@@ -217,7 +237,7 @@ export function createServer(o: { settings: Resolved; backend: Backend; notify: 
       return { jsonrpc: "2.0", id: msg.id, error: { code: -32603, message: (e as Error).message } };
     }
   }
-  return { handle, enabled };
+  return { handle, enabled, refresh };
 }
 
 // ---- the real backend: the registry + each app's /mcp with the session's access token ----

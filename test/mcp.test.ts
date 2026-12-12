@@ -257,6 +257,20 @@ test("tokens: refreshed across expiry and after a revoked access token; a revoke
   await c.close();
 });
 
+test("a long-running session sees an app's new tool and parameter: lists expire, loaded apps re-read with list_changed", async () => {
+  const c = client(["--apps", "notify"], { env: { VALL_MCP_TOOLS_TTL_MS: "1000" } });
+  await c.init();
+  expect(await c.names()).toContain("notify_list_destinations");
+  NOTIFY.push({ name: "get_job", description: "A job", inputSchema: { type: "object", properties: { job: { type: "string" }, wait: { type: "boolean" } } } as any, annotations: { readOnlyHint: true } });
+  try {
+    const before = c.notes.length;
+    for (let i = 0; i < 30 && !c.notes.slice(before).some((n) => n.method === "notifications/tools/list_changed"); i++) await Bun.sleep(200);
+    expect(c.notes.slice(before).some((n) => n.method === "notifications/tools/list_changed")).toBe(true);
+    const tools = (await c.req("tools/list")).result.tools as any[];
+    expect(tools.find((t) => t.name === "notify_get_job")?.inputSchema?.properties?.wait).toBeDefined();
+  } finally { NOTIFY.pop(); await c.close(); }
+});
+
 test("not signed in: the server still starts; tools say vall login", async () => {
   rmSync(`${T}/cfg/credentials.json`); writeFileSync(`${T}/cfg/config.json`, "{}");
   const c = client();
