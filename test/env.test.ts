@@ -66,6 +66,8 @@ test("export: dotenv, shell, json, example; -o writes 0600, refuses to replace, 
   expect(p.stdout.toString()).toBe(`it's 1|x"y`);
   expect(JSON.parse((await venv(["export", "--format=json"])).out)).toEqual({ A: "it's 1", B: 'x"y' });
   expect((await venv(["export", "-f", "example"])).out).toBe("A=\nB=\nC=\n");
+  expect((await venv(["export", "-f", "yaml"])).out).toBe(`A: "it's 1"\nB: "x\\"y"\n`);
+  expect((await venv(["export", "-f", "docker"])).out).toBe(`A=it's 1\nB=x"y\n`);
   let r = await venv(["export", "-o", "sub/.env.local"], { cwd: `${T}/repo` });
   expect(r.code).not.toBe(0); // no sub/ dir
   mkdirSync(`${T}/repo/sub`);

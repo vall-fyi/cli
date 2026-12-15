@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- `vall env export -f yaml|docker`: YAML (`KEY: "value"`) and a Docker `--env-file` (refused when a value spans lines).
+
 ## 0.3.0 (2026-12-10)
 
 - `vall env set --sealed KEY` and `vall env seal KEY …`: sealed secrets are read only by the CLI and API keys (never in a

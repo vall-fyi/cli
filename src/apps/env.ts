@@ -21,7 +21,7 @@ const help = (prog: string) => `${prog} <command> [-p project] [-e env]
   set --sealed KEY …                seal it: only the CLI and API keys read it from then on (never a browser)
   seal KEY …                        seal existing secrets (can't be undone)
   unset KEY …                       delete variables
-  export|pull [-f FORMAT] [-o FILE] the environment as dotenv (default), shell (eval "$(…)"), json, or example (keys only);
+  export|pull [-f FORMAT] [-o FILE] the environment as dotenv (default), shell (eval "$(…)"), json, yaml, docker (--env-file) or example (keys only);
                                     -o writes FILE (0600; --force to replace) and adds it to .gitignore in a git repo
   import FILE                       import a .env file (- for stdin; --config imports as config)
   run [--no-cache] -- CMD [ARGS …]  run a command with the variables injected
@@ -164,7 +164,7 @@ export async function env(argv: string[], prog = "vall env") {
     case "pull":
     case "export": {
       const fmt = str(p, "format") ?? "dotenv", out = str(p, "out");
-      if (!["dotenv", "shell", "json", "example"].includes(fmt)) return die(`--format: dotenv, shell, json or example`, 2);
+      if (!["dotenv", "shell", "json", "yaml", "docker", "example"].includes(fmt)) return die(`--format: dotenv, shell, json, yaml, docker or example`, 2);
       if (out && existsSync(out) && !has(p, "force")) return die(`${out} exists: pass --force to replace it.`, 2);
       let text: string;
       if (fmt === "example") { // keys only: no secret read needed
@@ -172,7 +172,12 @@ export async function env(argv: string[], prog = "vall env") {
         text = [...new Set([...list<Var>(vs).map((v) => v.key), ...(chk.required ?? [])])].sort().map((k) => `${k}=\n`).join("");
       } else {
         const m = await values(), ks = Object.keys(m).sort();
+        // docker: an --env-file (KEY=value, no quotes, one line each), so values with a line break can't go there
+        const multi = fmt === "docker" ? ks.filter((k) => /[\r\n]/.test(m[k]!)) : [];
+        if (multi.length) return die(`--format docker: ${multi.join(", ")} span${multi.length === 1 ? "s" : ""} several lines, which an --env-file can't hold; use dotenv or json.`, 2);
         text = fmt === "json" ? JSON.stringify(Object.fromEntries(ks.map((k) => [k, m[k]])), null, 2) + "\n"
+          : fmt === "yaml" ? ks.map((k) => `${k}: ${JSON.stringify(m[k])}\n`).join("") // JSON strings are valid YAML double-quoted scalars
+          : fmt === "docker" ? ks.map((k) => `${k}=${m[k]}\n`).join("")
           : ks.map((k) => (fmt === "shell" ? `export ${k}=${shq(m[k]!)}` : `${k}=${quote(m[k]!)}`) + "\n").join("");
       }
       if (!out) return void process.stdout.write(text);
