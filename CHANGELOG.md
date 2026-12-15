@@ -3,6 +3,8 @@
 ## Unreleased
 
 - `vall env export -f yaml|docker`: YAML (`KEY: "value"`) and a Docker `--env-file` (refused when a value spans lines).
+- `vall pilot run-workflow <id> --input name=value …` fills the workflow's `{{name}}` inputs. Pilot now answers a failed
+  browser command with 422 (was 502); the CLI reads that answer (needs the Pilot deploy of 2026-12-15).
 
 ## 0.3.0 (2026-12-10)
 

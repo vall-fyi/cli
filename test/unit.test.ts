@@ -78,3 +78,9 @@ test("bundle: vall-env builds to one small file that runs on Node (no Bun APIs)"
   expect(n.stderr.toString()).toContain("vall-env get KEY");
   (await import("node:fs")).rmSync(out);
 }, 30_000);
+test("pilot run-workflow: --input name=value (repeatable) → inputs; none → no inputs", async () => {
+  const { SPEC, runBody } = await import("../src/apps/pilot");
+  const p = parse(["run-workflow", "42", "--input", "who=Ann", "--input=q=a=b", "-t", "7"], SPEC);
+  expect(runBody(p, "b1", 7)).toEqual({ browserId: "b1", tabId: 7, inputs: { who: "Ann", q: "a=b" } });
+  expect(runBody(parse(["run-workflow", "42"], SPEC), "b1")).toEqual({ browserId: "b1", tabId: undefined, inputs: undefined });
+});

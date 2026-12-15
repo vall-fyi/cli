@@ -1,5 +1,6 @@
 // vall pilot: drive your own Chrome (the Pilot extension) through Pilot's API. Folded in from vall-pilot/cli/pilot.ts.
-import { parse, has, str } from "../core/args";
+import { parse, has, str, type Parsed } from "../core/args";
+import { pairs } from "./notify";
 import { api, appUrl, errorText, request } from "../core/http";
 import { die, info, log } from "../core/out";
 import { createInterface } from "node:readline/promises";
@@ -16,7 +17,7 @@ const HELP = `vall pilot <command> [--browser id] [--tab id] [--frame id]
   type --selector <css> --text <s>
   send <command.type> [json]       any allow-listed command, e.g. send page.scroll '{"toBottom":true}'
   workflows                        saved workflows (recordings)
-  run-workflow <workflow id>       replay on your browser (--tab to retarget)
+  run-workflow <workflow id>       replay on your browser (--tab to retarget; --input name=value … fills {{name}})
   runs | run <run id>              history (a run's answer and every step)
   console | network [--tab id]     console messages / network requests the browser reported
   ask "<task>" [--mode read|approve|auto] [--screenshot] [--max-steps N] [--json]
@@ -38,16 +39,21 @@ const num = (s: string | undefined, what: string) => {
   return Number.isInteger(n) ? n : die(`${what} must be a number.`, 2);
 };
 
-/** POST that also accepts 502: Pilot answers a failed browser command with 502 {ok:false, error}. */
+/** POST that also accepts 422: Pilot answers a refused or failed browser command with 422 {ok:false, error}. */
 async function post(path: string, body: unknown) {
   const r = await request("pilot", "POST", path, { body });
-  if (r.status === 502) return r.json() as Promise<any>;
+  if (r.status === 422) return r.json() as Promise<any>;
   if (!r.ok) return die(await errorText("pilot", r), r.status === 401 || r.status === 403 ? 4 : 1);
   return r.json() as Promise<any>;
 }
 
+export const SPEC = { multi: ["input"], alias: { b: "browser", t: "tab" } };
+/** run-workflow's body: --input name=value (repeatable) → inputs for the workflow's {{name}} placeholders. */
+export const runBody = (p: Parsed, browserId: string, tabId?: number) =>
+  ({ browserId, tabId, inputs: p.multi.input?.length ? pairs(p.multi.input, "--input") : undefined });
+
 export async function pilot(argv: string[]) {
-  const p = parse(argv, { alias: { b: "browser", t: "tab" } });
+  const p = parse(argv, SPEC);
   const [cmd, ...pos] = p._;
   if (has(p, "help") || !cmd || cmd === "help") return log(HELP);
   const tabId = num(str(p, "tab"), "--tab"), frameId = num(str(p, "frame"), "--frame");
@@ -95,7 +101,7 @@ export async function pilot(argv: string[]) {
     case "workflows": return out((await api<any[]>("pilot", "GET", "/workflows")).map((w) => ({ id: w.id, name: w.name, steps: w.steps.length, lastStatus: w.lastStatus })));
     case "run-workflow": {
       const id = pos[0] ?? die("vall pilot run-workflow <workflow id>", 2);
-      const r = await post(`/workflows/${encodeURIComponent(id)}/run`, { browserId: await browser(), tabId });
+      const r = await post(`/workflows/${encodeURIComponent(id)}/run`, runBody(p, await browser(), tabId));
       out({ runId: r.runId, ok: r.ok, result: r.answer });
       if (!r.ok) process.exitCode = 1;
       return;
