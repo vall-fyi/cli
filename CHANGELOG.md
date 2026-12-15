@@ -5,6 +5,10 @@
 - `vall env export -f yaml|docker`: YAML (`KEY: "value"`) and a Docker `--env-file` (refused when a value spans lines).
 - `vall pilot run-workflow <id> --input name=value …` fills the workflow's `{{name}}` inputs. Pilot now answers a failed
   browser command with 422 (was 502); the CLI reads that answer (needs the Pilot deploy of 2026-12-15).
+- `vall hooks listen hk_a=<url> hk_b=<url> …` forwards several endpoints at once; `--strip-prefix /x` and `--no-path`.
+- `vall hooks exec hk_… [--respond] -- <cmd> [args…]`: runs a local command per request (no shell; body on stdin,
+  `HOOKS_METHOD`, `HOOKS_PATH`, `HOOKS_QUERY`, `HOOKS_HEADERS`, `HOOKS_REQUEST_ID`, `HOOKS_CONTENT_TYPE`; one at a time,
+  30 s and 64 KB each). With `--respond` its output answers the waiting sender (exit 0 → 200, else 500).
 
 ## 0.3.0 (2026-12-10)
 
