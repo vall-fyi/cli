@@ -1,6 +1,7 @@
 // vall env: variables from vAll Env into processes, CI and .env files. Ported from the Go vall-env CLI (vall-public/env-cli) and
 // the legacy envs CLI (offline cache, hidden prompt, export formats).
 import { existsSync, readFileSync, writeFileSync, appendFileSync } from "node:fs";
+import { spawn, type ChildProcess } from "node:child_process";
 import { dirname, join, relative, resolve } from "node:path";
 import { parse, has, str } from "../core/args";
 import { api, appUrl, errorText, request, Unreachable } from "../core/http";
@@ -25,6 +26,7 @@ const help = (prog: string) => `${prog} <command> [-p project] [-e env]
                                     -o writes FILE (0600; --force to replace) and adds it to .gitignore in a git repo
   import FILE                       import a .env file (- for stdin; --config imports as config)
   run [--no-cache] -- CMD [ARGS …]  run a command with the variables injected
+    --watch [--interval S]          restart it when a value changes (checks every S seconds, default 15, min 5)
   validate                          required keys this environment lacks (exit 1 if any)
   compare [ENV …]                   which keys each environment has and whether values match (never shows values)
   required [add KEY [--envs a,b] | rm KEY]   the project's required keys
@@ -68,7 +70,7 @@ function gitignore(file: string) {
 /** `vall env …`; also the whole of `vall-env` (src/env-main.ts), which passes prog = "vall-env". */
 export async function env(argv: string[], prog = "vall env") {
   const HELP = help(prog);
-  const p = parse(argv, { bool: ["config", "values", "force", "no-cache", "no-gitignore", "sealed"], alias: { p: "project", e: "env", v: "values", f: "format", o: "out" } });
+  const p = parse(argv, { bool: ["config", "values", "force", "no-cache", "no-gitignore", "sealed", "watch"], alias: { p: "project", e: "env", v: "values", f: "format", o: "out" } });
   const [cmd, ...args] = p._;
   if (has(p, "help") || (!cmd && !p.rest)) return log(HELP);
   const file = repoFile();
@@ -193,9 +195,17 @@ export async function env(argv: string[], prog = "vall env") {
       return log(`Imported ${r.imported} variables into ${project}/${envName}`);
     }
     case "run": {
-      if (!p.rest?.length) return die(`${prog} run [--no-cache] -- CMD [ARGS …]`, 2);
+      if (!p.rest?.length) return die(`${prog} run [--no-cache] [--watch [--interval S]] -- CMD [ARGS …]`, 2);
       const m = await values();
-      process.exitCode = await exec(p.rest, { ...process.env, ...m }).catch((e) => die(`${p.rest![0]}: ${(e as Error).message}`, 127));
+      if (!has(p, "watch")) {
+        process.exitCode = await exec(p.rest, { ...process.env, ...m }).catch((e) => die(`${p.rest![0]}: ${(e as Error).message}`, 127));
+        return;
+      }
+      const secs = Number(str(p, "interval") ?? 15);
+      if (!Number.isFinite(secs) || secs < 5) return die("--interval: 5 seconds or more", 2);
+      // only key names and versions are polled (no values, nothing audited); values are read again only after a change
+      const stamp = async () => list<Var>(await api("env", "GET", envPath("/vars"))).map((v) => `${v.key}@${v.version}`).sort().join(",");
+      process.exitCode = await watchRun(p.rest, m, secs * 1000, stamp, values, prog);
       return;
     }
     case "validate": {
@@ -251,4 +261,54 @@ export async function env(argv: string[], prog = "vall env") {
     }
     default: return die(`Unknown command "${cmd}".\n\n${HELP}`, 2);
   }
+}
+
+/** `run --watch`: runs CMD and restarts it (SIGTERM, then SIGKILL after 10 s) when the environment's keys or versions change and the
+ *  values differ. Ctrl-C/SIGTERM go to the child and end the watch; the child ending by itself ends it too (its exit code). */
+export function watchRun(cmd: string[], first: Record<string, string>, everyMs: number, stamp: () => Promise<string>, fetchValues: () => Promise<Record<string, string>>, prog: string): Promise<number> {
+  return new Promise((resolve) => {
+    let vals = first, last: string | null = null, child: ChildProcess, restarting = false, busy = false, done = false, failing = false;
+    const n: Record<string, number> = { SIGHUP: 1, SIGINT: 2, SIGKILL: 9, SIGTERM: 15 };
+    const finish = (code: number) => {
+      if (done) return;
+      done = true; clearInterval(timer);
+      for (const [sig, h] of handlers) process.off(sig, h);
+      resolve(code);
+    };
+    const start = () => {
+      child = spawn(cmd[0]!, cmd.slice(1), { stdio: "inherit", env: { ...process.env, ...vals } });
+      child.on("error", (e) => { info(`${cmd[0]}: ${e.message}`); finish(127); });
+      child.on("exit", (code, sig) => {
+        if (restarting) { restarting = false; start(); return; }
+        finish(code ?? 128 + (sig ? n[sig] ?? 1 : 1));
+      });
+    };
+    const handlers = (["SIGINT", "SIGTERM", "SIGHUP"] as const).map((sig) => [sig, () => { restarting = false; try { child.kill(sig); } catch {} }] as const);
+    for (const [sig, h] of handlers) process.on(sig, h);
+    const tick = async () => {
+      if (busy || restarting || done) return;
+      busy = true;
+      try {
+        const s = await stamp();
+        if (failing) { info(`${prog}: Env reachable again, watching`); failing = false; }
+        if (last === null) { last = s; return; }
+        if (s === last) return;
+        last = s;
+        const next = await fetchValues();
+        if (JSON.stringify(next) === JSON.stringify(vals)) return;
+        vals = next;
+        info(`${prog}: values changed, restarting ${cmd[0]}`);
+        restarting = true;
+        child.kill("SIGTERM");
+        const pid = child.pid;
+        setTimeout(() => { if (restarting && child.pid === pid) try { child.kill("SIGKILL"); } catch {} }, 10_000).unref();
+      } catch (e) {
+        if (!failing) info(`${prog}: can't check for changes (${(e as Error).message}); still watching`);
+        failing = true;
+      } finally { busy = false; }
+    };
+    const timer = setInterval(tick, everyMs);
+    start();
+    void tick(); // baseline
+  });
 }
