@@ -1,7 +1,11 @@
 # Changelog
 
-## Unreleased
+## 0.4.0 (2026-12-17)
 
+- `vall review local`: reviews uncommitted changes (`git diff HEAD` + new files, `--staged`, `--diff-file`).
+- `vall cron ls|run|projects|sync|exec`: heartbeats from `crontab -l`, wrapped crontab (`--apply`), wrap one command.
+- `vall pilot health|picker|route --block/--fulfill|unroute|frame -o|trace -o`.
+- `vall env --folder`, `--personal` overrides (`personal ls|set|rm`), `vall env run --watch [--interval S]`.
 - `vall review owner/name 42` (or a PR URL): queues an AI review in vAll Review, waits and prints the findings;
   `--depth quick|standard|deep`, `--full`, `--ai`, `--no-wait`, and `--gate critical|major|minor|nit` exits 1 while open
   findings at or above it remain (CI, coding agents). `vall review audit owner/name [--ref] [-o report.md]` audits a whole
