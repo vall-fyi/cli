@@ -101,6 +101,13 @@ test("review: PR targets, severity gate, usage errors → 2 without a network ca
   expect(await main(["review", "acme/api", "1", "--gate", "huge"])).toBe(2);
   expect(await main(["review", "acme/api", "1", "--depth", "huge"])).toBe(2);
   expect(await main(["review", "audit"])).toBe(2);
+  const { remoteRepo } = await import("../src/apps/review");
+  expect(remoteRepo("git@github.com:acme/api.git")).toBe("acme/api");
+  expect(remoteRepo("https://github.com/acme/api.js")).toBe("acme/api.js");
+  expect(remoteRepo("https://user@github.com/acme/api.git/")).toBe("acme/api");
+  expect(remoteRepo("ssh://git@github.com/acme/api.git")).toBe("acme/api");
+  expect(remoteRepo("https://gitlab.com/acme/api.git")).toBeNull();
+  expect(await main(["review", "local", "--depth", "huge", "--diff-file", "/dev/null"])).toBe(0); // empty diff: nothing to review, no call
 });
 test("cron exec: ping paths go before the query, rid added", async () => {
   const { withPath } = await import("../src/apps/cron");

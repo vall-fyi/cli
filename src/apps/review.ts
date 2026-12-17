@@ -4,12 +4,16 @@ import { parse, has, str } from "../core/args";
 import { writeFile } from "node:fs/promises";
 import { api, request } from "../core/http";
 import { die, info, json, log, table } from "../core/out";
+import { readText, run } from "../core/sys";
 
 const HELP = `vall review <owner/name> <pr> | <pull request URL>   review a pull request, wait, print the findings
     [--depth quick|standard|deep] [--full] [--ai manual|own:<provider>:<model>] [--gate critical|major|minor|nit]
     [--no-wait] [--timeout seconds]
 vall review audit <owner/name> [--ref branch|tag|sha] [--gate severity] [-o report.md] [--no-wait]
                                                        audit a whole repository (one a day; counts as a review)
+vall review local [-r owner/name] [--staged] [--no-untracked] [--base branch] [--title text] [--diff-file path|-]
+    [--gate severity] [--no-wait]                     review uncommitted changes (git diff HEAD + new files) before
+                                                       you commit; nothing is posted to GitHub (counts as a review)
 vall review show <review id>                           one review or audit with its findings
 vall review list [-r owner/name] [--pr n]              recent reviews
 vall review audits [-r owner/name]                     recent audits
@@ -27,6 +31,27 @@ export function prTarget(a?: string, b?: string): { repo: string; pr: number } |
   if (m) return { repo: m[1]!, pr: Number(m[2]) };
   if (a && /^[\w.-]+\/[\w.-]+$/.test(a) && b && /^[1-9][0-9]*$/.test(b)) return { repo: a, pr: Number(b) };
   return null;
+}
+/** A git remote URL (https, ssh, git@) on GitHub → "owner/name", or null. */
+export function remoteRepo(url: string): string | null {
+  const m = /^(?:https?:\/\/(?:[^@/]+@)?github\.com\/|git@github\.com:|ssh:\/\/git@github\.com\/)([\w.-]+\/[\w.-]+?)(?:\.git)?\/?$/i.exec(url.trim());
+  return m ? m[1]! : null;
+}
+const MAX_UNTRACKED = 200_000;
+/** The working copy's changes as one unified diff: `git diff HEAD` (or `--cached`), plus new untracked text files. */
+export function localDiff(o: { staged: boolean; untracked: boolean }): string {
+  const git = (...a: string[]) => run(["git", ...a]);
+  if (!git("rev-parse", "--is-inside-work-tree").ok) throw new Error("Not inside a git repository.");
+  const head = git("rev-parse", "--verify", "HEAD").ok;
+  const d = o.staged ? git("diff", "--cached", "--no-color", "--no-ext-diff") : head ? git("diff", "HEAD", "--no-color", "--no-ext-diff") : git("diff", "--cached", "--no-color", "--no-ext-diff");
+  let out = d.out;
+  if (o.untracked && !o.staged) {
+    for (const f of git("ls-files", "--others", "--exclude-standard", "-z").out.split("\0").filter(Boolean).slice(0, 300)) {
+      const u = run(["git", "diff", "--no-index", "--no-color", "--", "/dev/null", f]); // exits 1 when there is a difference
+      if (u.out.length <= MAX_UNTRACKED && !u.out.includes("Binary files")) out += (out && !out.endsWith("\n") ? "\n" : "") + u.out;
+    }
+  }
+  return out;
 }
 /** Open findings at or above `gate` (posted ones; filtered findings never count). */
 export function gateHits(findings: any[], gate: string) {
@@ -70,7 +95,7 @@ function finish(x: any, gate: string | undefined, asJson: boolean) {
 }
 
 export async function review(argv: string[]) {
-  const p = parse(argv, { bool: ["full", "no-wait"], alias: { r: "repo", o: "out" } });
+  const p = parse(argv, { bool: ["full", "no-wait", "staged", "no-untracked"], alias: { r: "repo", o: "out" } });
   const [cmd, a, b] = p._;
   if (has(p, "help") || !cmd) return log(HELP);
   const gate = str(p, "gate");
@@ -97,9 +122,32 @@ export async function review(argv: string[]) {
       return has(p, "json") ? json(r.data) : table(r.data.map((f: any) => [f.severity, f.status, f.prNumber ? `${f.repo}#${f.prNumber}` : `${f.repo} audit`, `${f.path}${f.line ? `:${f.line}` : ""}`, f.title]),
         ["SEVERITY", "STATUS", "WHERE", "FILE", "TITLE"]);
     }
+    case "local": {
+      let repo = str(p, "repo");
+      if (!repo) {
+        const url = run(["git", "remote", "get-url", "origin"]).out.trim();
+        repo = remoteRepo(url) ?? undefined;
+        if (!repo) return die("No GitHub origin remote here. Pass the connected repository: vall review local -r owner/name", 2);
+      }
+      const file = str(p, "diff-file");
+      let diff: string;
+      try { diff = file ? await readText(file) : localDiff({ staged: has(p, "staged"), untracked: !has(p, "no-untracked") }); }
+      catch (e) { return die((e as Error).message, 2); }
+      if (!diff.trim()) { log("No changes to review."); return; }
+      const depth = str(p, "depth");
+      if (depth && !["quick", "standard", "deep"].includes(depth)) return die("--depth is quick, standard or deep", 2);
+      const branch = run(["git", "rev-parse", "--abbrev-ref", "HEAD"]).out.trim();
+      const q = await api("review", "POST", "/diff-reviews", { body: { repo, diff, title: str(p, "title") ?? (branch && branch !== "HEAD" ? `Local changes on ${branch}` : "Local changes"),
+        ...(str(p, "base") ? { base: str(p, "base") } : {}), ...(depth ? { depth } : {}), ...(str(p, "ai") ? { ai: str(p, "ai") } : {}) } });
+      info(`local review queued: ${q.url}`);
+      if (has(p, "no-wait")) return has(p, "json") ? json(q) : log(q.id);
+      const x = await wait(`/diff-reviews/${enc(q.id)}`, timeout);
+      return finish({ ...x, findingList: (x.findings ?? []).map((f: any) => ({ ...f, status: "open", posted: "local" })) }, gate, has(p, "json"));
+    }
     case "show": {
       if (!a) return die("vall review show <review id>", 2);
       const x = await api("review", "GET", `/reviews/${enc(a)}`);
+      if (x.kind === "local") { const d = await api("review", "GET", `/diff-reviews/${enc(a)}`); return finish({ ...d, findingList: (d.findings ?? []).map((f: any) => ({ ...f, status: "open", posted: "local" })) }, gate, has(p, "json")); }
       return finish(x.prNumber === 0 ? await api("review", "GET", `/audits/${enc(a)}`) : x, gate, has(p, "json"));
     }
     case "audit": {
