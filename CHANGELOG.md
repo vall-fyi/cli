@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.4.1 (2026-12-17)
+
+- `vall pass`: Secret Key accounts (2SKD) — from `VALL_PASS_SECRET_KEY`, or asked once and kept in the config dir. Needed to unlock Pass from now on.
+- `vall pilot hosted list|start|end` and `vall pilot run-workflow --hosted`: browsers vAll hosts (gVisor).
+- `vall env set --dynamic APP [--ttl 1h] [--scopes …] KEY`: a vAll API key minted fresh on every read.
+
 ## 0.4.0 (2026-12-17)
 
 - `vall review local`: reviews uncommitted changes (`git diff HEAD` + new files, `--staged`, `--diff-file`).
