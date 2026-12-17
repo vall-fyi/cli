@@ -102,3 +102,8 @@ test("review: PR targets, severity gate, usage errors → 2 without a network ca
   expect(await main(["review", "acme/api", "1", "--depth", "huge"])).toBe(2);
   expect(await main(["review", "audit"])).toBe(2);
 });
+test("cron exec: ping paths go before the query, rid added", async () => {
+  const { withPath } = await import("../src/apps/cron");
+  expect(withPath("https://cron.vall.fyi/ping/pk_K/db?env=prod", "/start", "r1")).toBe("https://cron.vall.fyi/ping/pk_K/db/start?env=prod&rid=r1");
+  expect(withPath("https://cron.vall.fyi/ping/T/", "/0")).toBe("https://cron.vall.fyi/ping/T/0");
+});

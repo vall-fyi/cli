@@ -5,6 +5,7 @@ import { apiCmd } from "./commands/api";
 import { ci } from "./commands/ci";
 import { mcp, token } from "./commands/mcp";
 import { update } from "./commands/update";
+import { cron } from "./apps/cron";
 import { env } from "./apps/env";
 import { files } from "./apps/files";
 import { flags } from "./apps/flags";
@@ -33,6 +34,7 @@ Account
   ci                    CI access rules (OIDC; owners, admins)           vall ci rules
 
 Apps
+  cron                  jobs, heartbeats, crontab sync, wrap a command  vall cron exec db-backup -- ./backup.sh
   env                   variables into processes, CI and .env files      vall env run -- npm start
   files                 upload any size, share, upload requests           vall files upload big.iso --link
   flags                 feature flags                                    vall flags set new-ui on -p web
@@ -57,7 +59,7 @@ Docs: https://vall.fyi/docs/platform/cli`;
 
 const COMMANDS: Record<string, (argv: string[]) => Promise<unknown>> = {
   login, logout: () => logout(), whoami, ci, org, orgs: (a) => org(["list", ...a]), apps, api: apiCmd, update, token, mcp,
-  env, files, flags, hooks, links, notify, pass, pilot, review, shots, tasks,
+  cron, env, files, flags, hooks, links, notify, pass, pilot, review, shots, tasks,
   version: async () => log(VERSION), help: async () => log(HELP),
 };
 

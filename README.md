@@ -26,6 +26,7 @@ Docs: https://vall.fyi/docs/platform/cli
 | `token` | a fresh 1-hour access token for the org on stdout, nothing else: `curl -H "Authorization: Bearer $(vall token)" …` |
 | `mcp` | stdio MCP server for every app (below) |
 | `api <app> [METHOD path]` | list an app's operations (from `/openapi.json`), or call one: `-d json\|@file\|-`, `-q k=v`, `-H 'k: v'`, `-o file`, `-i` |
+| `cron` | `ls run projects`, `sync` (crontab -l → a heartbeat per line, wrapped crontab; `--apply` installs it), `exec <slug\|id\|ping URL> -- cmd` (/start, exit code, last 100 KB of output) |
 | `env` | `projects envs ls get set unset export import run validate compare required init whoami` (also on its own as `vall-env`, below) |
 | `flags` | `projects list get create set eval stale schedule` (was `vall-flags` / flags.mjs) |
 | `hooks` | `list listen tail replay` (was hooks.mjs) |
