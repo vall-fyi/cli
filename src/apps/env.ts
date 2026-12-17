@@ -20,6 +20,7 @@ const help = (prog: string) => `${prog} <command> [-p project] [-e env]
   set KEY                           the value from a hidden prompt, or stdin when piped (keeps it out of shell history)
   set --generate N KEY              the server picks a random value (never shown)
   set --sealed KEY …                seal it: only the CLI and API keys read it from then on (never a browser)
+  set --folder F KEY=VALUE …        put it in folder F ("" = top level)
   seal KEY …                        seal existing secrets (can't be undone)
   unset KEY …                       delete variables
   export|pull [-f FORMAT] [-o FILE] the environment as dotenv (default), shell (eval "$(…)"), json, yaml, docker (--env-file) or example (keys only);
@@ -27,12 +28,15 @@ const help = (prog: string) => `${prog} <command> [-p project] [-e env]
   import FILE                       import a .env file (- for stdin; --config imports as config)
   run [--no-cache] -- CMD [ARGS …]  run a command with the variables injected
     --watch [--interval S]          restart it when a value changes (checks every S seconds, default 15, min 5)
+  personal [ls | set KEY=VALUE … [--config] | rm KEY …]   your own overrides on top of this environment (unprotected ones)
   validate                          required keys this environment lacks (exit 1 if any)
   compare [ENV …]                   which keys each environment has and whether values match (never shows values)
   required [add KEY [--envs a,b] | rm KEY]   the project's required keys
   init [-p project] [-e env]        write .vall-env.json here (asks when -p is left out)
   whoami                            the credential's kind, scopes and limits
   --reason "…"                      for get, ls -v, export, run in an environment that asks why secrets are read
+  --folder F                        ls, export, run: only folder F and the folders under it (like api or api/stripe)
+  --personal                        ls, export, run: your personal overrides on top (or "personal": true in .vall-env.json)
 
 Project and env, highest first: -p/-e, VALL_ENV_PROJECT / VALL_ENV_ENV, .vall-env.json ({"project": "…", "env": "…"})
 in this or a parent directory. Env defaults to dev.
@@ -41,12 +45,12 @@ VALL_API_KEY (an API key from Env → Settings → API keys), else \`vall login\
 Offline: with an API key, run and export keep an encrypted copy of the values and use it when Env can't be reached
 (VALL_ENV_CACHE_TTL, default 72h, 0 = off; VALL_ENV_CACHE_DIR; --no-cache).`;
 
-type Var = { key: string; secret: boolean; sealed?: boolean; value: string | null; version: number };
+type Var = { key: string; secret: boolean; sealed?: boolean; value: string | null; version: number; folder?: string; personal?: number };
 const kindOf = (v: Var) => (v.sealed ? "sealed" : v.secret ? "secret" : "config");
 const enc = encodeURIComponent;
 const list = <T>(x: any): T[] => (Array.isArray(x) ? x : x?.data ?? []);
 const SYSTEM = "vall-keys";
-function repoFile(): { project?: string; env?: string } {
+function repoFile(): { project?: string; env?: string; personal?: boolean; folder?: string } {
   for (let d = resolve("."); ; d = dirname(d)) {
     const f = join(d, ".vall-env.json");
     if (existsSync(f)) { try { return JSON.parse(readFileSync(f, "utf8")); } catch { return die(`${f} isn't valid JSON.`); } }
@@ -70,12 +74,16 @@ function gitignore(file: string) {
 /** `vall env …`; also the whole of `vall-env` (src/env-main.ts), which passes prog = "vall-env". */
 export async function env(argv: string[], prog = "vall env") {
   const HELP = help(prog);
-  const p = parse(argv, { bool: ["config", "values", "force", "no-cache", "no-gitignore", "sealed", "watch"], alias: { p: "project", e: "env", v: "values", f: "format", o: "out" } });
+  const p = parse(argv, { bool: ["config", "values", "force", "no-cache", "no-gitignore", "sealed", "watch", "personal"], alias: { p: "project", e: "env", v: "values", f: "format", o: "out" } });
   const [cmd, ...args] = p._;
   if (has(p, "help") || (!cmd && !p.rest)) return log(HELP);
   const file = repoFile();
   const project = str(p, "project") ?? process.env.VALL_ENV_PROJECT ?? file.project;
   const envName = str(p, "env") ?? process.env.VALL_ENV_ENV ?? file.env ?? "dev";
+  const folder = str(p, "folder") ?? file.folder;
+  const personal = has(p, "personal") || file.personal === true;
+  // query additions for ls/export/run (and the --watch poll): a folder, your personal overrides
+  const scope = { folder: folder || undefined, personal: personal ? 1 : undefined };
   const needProject = () => project ?? die('No project: pass -p, set VALL_ENV_PROJECT, or add "project" to .vall-env.json.', 2);
   const envPath = (suffix: string) => `/projects/${enc(needProject())}/envs/${enc(envName)}${suffix}`;
   // vall-keys (the org's provider keys for vAll apps) is managed by vAll: say so instead of showing a bare 403.
@@ -89,10 +97,10 @@ export async function env(argv: string[], prog = "vall env") {
   };
   const values = async () => {
     const key = !oidcMode() && envKey("env");
-    const w = key && !has(p, "no-cache") ? { url: appUrl("env"), project: needProject(), env: envName, key } : null;
+    const w = key && !has(p, "no-cache") ? { url: appUrl("env"), project: needProject(), env: envName + (folder ? `#folder=${folder}` : "") + (personal ? "#personal" : ""), key } : null;
     const offline = (why: string) => { const c = w && cache.read(w); if (!c) return null; info(`${prog}: ${why}; using cached values from ${cache.ago(c.age)} ago`); return c.vars; };
     let res: Response;
-    try { res = await request("env", "GET", envPath("/vars"), { query: { values: 1, reason: str(p, "reason") } }); }
+    try { res = await request("env", "GET", envPath("/vars"), { query: { values: 1, reason: str(p, "reason"), ...scope } }); }
     catch (e) { if (e instanceof Unreachable) { const c = offline(e.message); if (c) return c; } throw e; }
     if (!res.ok) {
       if (w && [401, 403, 404].includes(res.status)) cache.wipe(w); // revoked or no access: don't keep serving old secrets
@@ -120,10 +128,11 @@ export async function env(argv: string[], prog = "vall env") {
       return has(p, "json") ? log(JSON.stringify(es, null, 2)) : table(es.map((e) => [e.slug, e.protected ? "protected" : ""]));
     }
     case "ls": {
-      const vs = list<Var>(await api("env", "GET", envPath("/vars"), { query: { values: has(p, "values") ? 1 : undefined, reason: has(p, "values") ? str(p, "reason") : undefined } }));
+      const vs = list<Var>(await api("env", "GET", envPath("/vars"), { query: { values: has(p, "values") ? 1 : undefined, reason: has(p, "values") ? str(p, "reason") : undefined, ...scope } }));
       if (has(p, "json")) return log(JSON.stringify(vs, null, 2));
-      if (has(p, "values")) return table(vs.map((v) => [v.key, kindOf(v), `v${v.version}`, v.value ?? ""]));
-      return table(vs.map((v) => [v.key, v.secret ? kindOf(v) : v.value ?? "config", `v${v.version}`]));
+      const tag = (v: Var) => [v.folder ?? "", v.personal ? "personal" : ""].filter(Boolean).join(" ");
+      if (has(p, "values")) return table(vs.map((v) => [v.key, kindOf(v), `v${v.version}`, v.value ?? "", tag(v)]));
+      return table(vs.map((v) => [v.key, v.secret ? kindOf(v) : v.value ?? "config", `v${v.version}`, tag(v)]));
     }
     case "get": {
       if (args.length !== 1) return die(`${prog} get KEY`, 2);
@@ -140,6 +149,7 @@ export async function env(argv: string[], prog = "vall env") {
         const i = a.indexOf("="), body: Record<string, unknown> = { secret: !has(p, "config") };
         if (has(p, "sealed")) { if (has(p, "config")) return die("--sealed is for secrets, not --config", 2); body.sealed = true; }
         if (gen > 0 && i >= 0) return die("--generate takes KEY, not KEY=VALUE", 2);
+        if (str(p, "folder") !== undefined) body.folder = str(p, "folder");
         if (gen > 0) body.generate = gen;
         else if (i >= 0) body.value = a.slice(i + 1);
         else if (process.stdin.isTTY) body.value = await promptHidden(`${a} (hidden): `);
@@ -204,8 +214,29 @@ export async function env(argv: string[], prog = "vall env") {
       const secs = Number(str(p, "interval") ?? 15);
       if (!Number.isFinite(secs) || secs < 5) return die("--interval: 5 seconds or more", 2);
       // only key names and versions are polled (no values, nothing audited); values are read again only after a change
-      const stamp = async () => list<Var>(await api("env", "GET", envPath("/vars"))).map((v) => `${v.key}@${v.version}`).sort().join(",");
+      const stamp = async () => list<Var>(await api("env", "GET", envPath("/vars"), { query: scope })).map((v) => `${v.key}@${v.version}${v.personal ? `+${v.personal}` : ""}`).sort().join(",");
       process.exitCode = await watchRun(p.rest, m, secs * 1000, stamp, values, prog);
+      return;
+    }
+    case "personal": {
+      const [sub = "ls", ...rest] = args;
+      if (sub === "ls") {
+        const r = list<{ key: string; secret: boolean; version: number; value?: string }>(await api("env", "GET", envPath("/personal")));
+        return has(p, "json") ? log(JSON.stringify(r, null, 2)) : table(r.map((x) => [x.key, x.secret ? "secret" : x.value ?? "", `v${x.version}`]));
+      }
+      if (sub === "rm") {
+        if (!rest.length) return die(`${prog} personal rm KEY …`, 2);
+        for (const k of rest) { await api("env", "DELETE", envPath(`/personal/${enc(k)}`)); log(`your override of ${k} removed`); }
+        return;
+      }
+      if (sub !== "set" || !rest.length) return die(`${prog} personal [ls | set KEY=VALUE … [--config] | rm KEY …]`, 2);
+      for (const a of rest) {
+        const i = a.indexOf("=");
+        const value = i >= 0 ? a.slice(i + 1) : process.stdin.isTTY ? await promptHidden(`${a} (hidden): `) : (await readText("-")).replace(/\r?\n$/, "");
+        const key = i < 0 ? a : a.slice(0, i);
+        const r = await api("env", "PUT", envPath(`/personal/${enc(key)}`), { body: { value, secret: !has(p, "config") } });
+        log(`your override of ${key} set (v${r.version}); use it with --personal`);
+      }
       return;
     }
     case "validate": {
