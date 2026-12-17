@@ -4,9 +4,11 @@ import { pairs } from "./notify";
 import { api, appUrl, errorText, request } from "../core/http";
 import { die, info, log } from "../core/out";
 import { createInterface } from "node:readline/promises";
+import { writeFileSync } from "node:fs";
 
 const HELP = `vall pilot <command> [--browser id] [--tab id] [--frame id]
 
+  health                           who the key acts as and which of your browsers are online
   browsers                         browsers in your organization
   tabs | active-tab                tabs of your connected browser
   open <url>                       open a tab
@@ -15,10 +17,16 @@ const HELP = `vall pilot <command> [--browser id] [--tab id] [--frame id]
   text [--max N] | html | links | forms | tables | frames
   click --selector <css>           page actions need control enabled for the tab in the extension
   type --selector <css> --text <s>
+  picker [--wait S]                pick an element in the tab with the mouse; prints its selector and attributes
+  route --block <url pattern>      block requests in the tab (* is a wildcard; debugger features on in the extension)
+  route --fulfill <url pattern> [--status N] [--content-type T] [--body S]   answer them with a fake response
+  unroute                          remove the tab's routes
+  frame [-o file.jpg]              one live-view picture of the tab (not stored)
   send <command.type> [json]       any allow-listed command, e.g. send page.scroll '{"toBottom":true}'
   workflows                        saved workflows (recordings)
   run-workflow <workflow id>       replay on your browser (--tab to retarget; --input name=value … fills {{name}})
   runs | run <run id>              history (a run's answer and every step)
+  trace <run id> [-o file.json]    a run's trace: steps, commands, screenshots, console and network in time order
   console | network [--tab id]     console messages / network requests the browser reported
   ask "<task>" [--mode read|approve|auto] [--screenshot] [--max-steps N] [--json]
                                    the AI agent (read-only unless --mode). "/name …" uses a saved prompt.
@@ -47,7 +55,7 @@ async function post(path: string, body: unknown) {
   return r.json() as Promise<any>;
 }
 
-export const SPEC = { multi: ["input"], alias: { b: "browser", t: "tab" } };
+export const SPEC = { multi: ["input"], alias: { b: "browser", t: "tab", o: "out" } };
 /** run-workflow's body: --input name=value (repeatable) → inputs for the workflow's {{name}} placeholders. */
 export const runBody = (p: Parsed, browserId: string, tabId?: number) =>
   ({ browserId, tabId, inputs: p.multi.input?.length ? pairs(p.multi.input, "--input") : undefined });
@@ -73,6 +81,46 @@ export async function pilot(argv: string[]) {
   };
 
   switch (cmd) {
+    case "health": {
+      const me = await api<any>("pilot", "GET", "/whoami"), bs = await api<any[]>("pilot", "GET", "/browsers");
+      return out({ ok: true, url: appUrl("pilot"), user: me.email ?? me.user, org: me.orgHandle ?? me.org, role: me.role, scopes: me.scopes,
+        browsers: bs.filter((b) => b.mine).map((b) => ({ id: b.id, name: b.name, online: b.online, extensionVersion: b.extensionVersion })) });
+    }
+    case "picker": {
+      const sel = async () => { const r = await post(`/browsers/${encodeURIComponent(await browser())}/commands`, { type: "page.getSelectedElement", target: { tabId, frameId } }); return r.ok ? r.result : null; };
+      const before = JSON.stringify(await sel()); // extensions before 2.3 keep the last pick
+      await run("page.startElementPicker", {});
+      info("Click an element in the tab (Esc cancels)…");
+      const end = Date.now() + (num(str(p, "wait"), "--wait") ?? 60) * 1000;
+      while (Date.now() < end) {
+        const el = await sel();
+        if (el?.selector && JSON.stringify(el) !== before) return out({ selector: el.selector, tag: el.tag, text: String(el.innerText ?? "").slice(0, 200), attributes: el.attributes, xpath: el.xpath });
+        await new Promise((res) => setTimeout(res, 1000));
+      }
+      await run("page.stopElementPicker", {}).catch(() => {});
+      return die("Nothing was picked in time.");
+    }
+    case "route": {
+      const block = str(p, "block"), fulfill = str(p, "fulfill");
+      if (!block === !fulfill) return die("vall pilot route --block <pattern> | --fulfill <pattern> [--status N] [--body S]", 2);
+      const route = block ? { url: block, action: "block" } : { url: fulfill, action: "fulfill", status: num(str(p, "status"), "--status") ?? 200, contentType: str(p, "content-type"), body: str(p, "body") ?? "" };
+      return out(await run("network.route", { routes: [route], append: true }));
+    }
+    case "unroute": return out(await run("network.unroute", {}));
+    case "frame": {
+      const r = await request("pilot", "GET", `/browsers/${encodeURIComponent(await browser())}/frame`, { query: { tabId }, headers: { accept: "image/jpeg" } });
+      if (!r.ok) return die(await errorText("pilot", r), r.status === 401 || r.status === 403 ? 4 : 1);
+      const file = str(p, "out") ?? `pilot-frame-${Date.now()}.jpg`;
+      writeFileSync(file, new Uint8Array(await r.arrayBuffer()));
+      return out({ file, width: Number(r.headers.get("x-image-width")) || null, height: Number(r.headers.get("x-image-height")) || null });
+    }
+    case "trace": {
+      const t = await api("pilot", "GET", `/runs/${encodeURIComponent(pos[0] ?? die("vall pilot trace <run id> [-o file.json]", 2))}/trace`);
+      const file = str(p, "out");
+      if (!file) return out(t);
+      writeFileSync(file, JSON.stringify(t, null, 2));
+      return out({ file, commands: t.commands.length, console: t.console.length, network: t.network.length });
+    }
     case "browsers": return out((await api<any[]>("pilot", "GET", "/browsers")).map((b) => ({ id: b.id, name: b.name, online: b.online, mine: b.mine, lastSeenAt: b.lastSeenAt })));
     case "tabs": return out(await run("tabs.list"));
     case "active-tab": return out(await run("tabs.getActive"));
