@@ -21,6 +21,8 @@ const help = (prog: string) => `${prog} <command> [-p project] [-e env]
   set --generate N KEY              the server picks a random value (never shown)
   set --sealed KEY …                seal it: only the CLI and API keys read it from then on (never a browser)
   set --folder F KEY=VALUE …        put it in folder F ("" = top level)
+  set --dynamic APP KEY             a dynamic secret: every read (run, pull, get) gets a fresh vAll API key for APP, made for
+    [--ttl 1h] [--scopes S,S]       whoever reads it (--ttl 5m–24h, default 1h; --scopes APP:… scopes); never stored
   seal KEY …                        seal existing secrets (can't be undone)
   unset KEY …                       delete variables
   export|pull [-f FORMAT] [-o FILE] the environment as dotenv (default), shell (eval "$(…)"), json, yaml, docker (--env-file) or example (keys only);
@@ -149,6 +151,16 @@ export async function env(argv: string[], prog = "vall env") {
         const i = a.indexOf("="), body: Record<string, unknown> = { secret: !has(p, "config") };
         if (has(p, "sealed")) { if (has(p, "config")) return die("--sealed is for secrets, not --config", 2); body.sealed = true; }
         if (gen > 0 && i >= 0) return die("--generate takes KEY, not KEY=VALUE", 2);
+        if (str(p, "dynamic") !== undefined) {
+          if (i >= 0 || gen || has(p, "config")) return die("--dynamic takes KEY (Env makes the value on every read)", 2);
+          const t = str(p, "ttl"), m = t ? /^(\d+)([smh]?)$/.exec(t) : null;
+          if (t && !m) return die("--ttl: like 30m, 1h or 3600", 2);
+          body.dynamic = { app: str(p, "dynamic"), scopes: (str(p, "scopes") ?? "").split(",").map((x) => x.trim()).filter(Boolean),
+            ...(m ? { ttl: Number(m[1]) * ({ s: 1, m: 60, h: 3600 } as Record<string, number>)[m[2] || "s"]! } : {}) };
+          const r = await sys(() => api("env", "PUT", envPath(`/vars/${enc(a)}`), { body }));
+          log(`${a} set (v${r.version}, dynamic ${str(p, "dynamic")} key)`);
+          continue;
+        }
         if (str(p, "folder") !== undefined) body.folder = str(p, "folder");
         if (gen > 0) body.generate = gen;
         else if (i >= 0) body.value = a.slice(i + 1);
