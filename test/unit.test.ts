@@ -20,14 +20,15 @@ test("api paths: relative to /api/v1 unless already absolute API/well-known", ()
   expect(apiPath("/.well-known/vall.json")).toBe("/.well-known/vall.json");
 });
 test("pass crypto copy: keyset unlock + sealed vault key + item round trip", async () => {
-  const { keyset } = await C.createKeyset("correct horse battery staple") as any;
-  const priv = await C.unlock(keyset, { pw: "correct horse battery staple" });
+  const { keyset, secretKey: sk } = await C.createKeyset("correct horse battery staple") as any;
+  const priv = await C.unlock(keyset, { pw: "correct horse battery staple", sk });
   const raw = C.newVaultKey();
   const sealed = await C.sealTo(keyset.public_key, raw, C.vaultKeyAad("1", 1, keyset.public_key));
   const key = await C.vaultKey(await C.unsealRaw(priv, keyset.public_key, sealed, C.vaultKeyAad("1", 1, keyset.public_key)));
   const box = await C.sealJson(key, { name: "GitHub", password: "p" }, C.itemAad("9", "1"));
   expect(await C.openJson(key, box, C.itemAad("9", "1"))).toEqual({ name: "GitHub", password: "p" });
-  await expect(C.unlock(keyset, { pw: "wrong" })).rejects.toBeTruthy();
+  await expect(C.unlock(keyset, { pw: "wrong", sk })).rejects.toThrow("Wrong master password.");
+  await expect(C.unlock(keyset, { pw: "correct horse battery staple", sk: C.newSecretKey(C.accountOf(keyset)!).text })).rejects.toThrow("That Secret Key doesn't match this account.");
 }, 30_000);
 test("main: unknown command → 2, help → 0", async () => {
   expect(await main(["nope"])).toBe(2);

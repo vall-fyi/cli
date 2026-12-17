@@ -3,6 +3,7 @@
 import { parse, has, str } from "../core/args";
 import { all, api } from "../core/http";
 import { die, info, log } from "../core/out";
+import { readJson, writeJson } from "../core/config";
 import * as C from "./pass/crypto";
 
 const HELP = `vall pass <command>
@@ -12,6 +13,7 @@ const HELP = `vall pass <command>
   otp "Vault/Item"                    the current 2FA code
 
 The master password is asked for in the terminal (not echoed), or read from VALL_PASS_MASTER_PASSWORD.
+The Secret Key (from your Emergency Kit) is asked for once and kept in the config dir (0600), or read from VALL_PASS_SECRET_KEY.
 Credentials: \`vall login\`, or VALL_PASS_API_KEY / VALL_API_KEY (a pass:read key from Pass → Settings → API keys).`;
 
 function askPassword() {
@@ -24,6 +26,21 @@ function askPassword() {
   try { return (prompt("") ?? "").replace(/\r?\n$/, ""); } finally { stty("echo"); process.stderr.write("\n"); }
 }
 
+/** The Secret Key for this account: VALL_PASS_SECRET_KEY, else the one saved here (pass-secret-keys.json, by account id), else asked once. */
+function secretKey(account: string) {
+  const env = process.env.VALL_PASS_SECRET_KEY;
+  if (env) return { sk: env, save: false };
+  const saved = readJson<Record<string, string>>("pass-secret-keys.json", {})[account];
+  if (saved) return { sk: saved, save: false };
+  if (!process.stdin.isTTY) return die("No terminal to ask for your Secret Key: set VALL_PASS_SECRET_KEY (it's in your Emergency Kit).", 2);
+  process.stderr.write(`Secret Key for account ${account} (from your Emergency Kit): `);
+  return { sk: (prompt("") ?? "").trim(), save: true };
+}
+function rememberKey(account: string, sk: string) {
+  writeJson("pass-secret-keys.json", { ...readJson<Record<string, string>>("pass-secret-keys.json", {}), [account]: sk });
+  info("Secret Key saved in the vall config dir (readable only by you).");
+}
+
 export async function pass(argv: string[]) {
   const p = parse(argv);
   const [cmd, ref] = p._;
@@ -31,7 +48,11 @@ export async function pass(argv: string[]) {
   const field = str(p, "field") ?? "password";
   const me = await api("pass", "GET", "/me");
   if (!me.keyset) return die("Pass isn't set up for this account yet. Open pass.vall.fyi in the browser first.");
-  const priv = await C.unlock(me.keyset, { pw: askPassword() }).catch(() => die("Wrong master password."));
+  const account = C.accountOf(me.keyset);
+  if (!account) return die("Pass needs a Secret Key for this account: unlock Pass in the browser once, then try again.");
+  const { sk, save } = secretKey(account);
+  const priv = await C.unlock(me.keyset, { pw: askPassword(), sk }).catch((e) => die(e instanceof Error ? e.message : "Couldn't unlock."));
+  if (save) rememberKey(account, C.parseSecretKey(sk).text);
   const vs = await api<{ data: any[] }>("pass", "GET", "/vaults");
   const its = await all("pass", "/items");
   const vaults = new Map<string, { name: string; key: CryptoKey }>();
