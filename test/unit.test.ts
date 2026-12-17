@@ -30,6 +30,12 @@ test("pass crypto copy: keyset unlock + sealed vault key + item round trip", asy
   await expect(C.unlock(keyset, { pw: "wrong", sk })).rejects.toThrow("Wrong master password.");
   await expect(C.unlock(keyset, { pw: "correct horse battery staple", sk: C.newSecretKey(C.accountOf(keyset)!).text })).rejects.toThrow("That Secret Key doesn't match this account.");
 }, 30_000);
+test("pass crypto copy: Argon2id known answer (matches the Pass app)", async () => {
+  const out = await C.argon2id("password", new Uint8Array(16), 3, 64 * 1024 * 1024);
+  expect(Buffer.from(out).toString("hex")).toBe("d4f57e111a378a81e206ea41f765b3aa6645b3434d305b283ff5750473a25ce1");
+  const { keyset } = await C.createKeyset("x") as any;
+  expect(keyset.kdf.alg).toBe("2SKD-ARGON2ID");
+}, 30_000);
 test("main: unknown command → 2, help → 0", async () => {
   expect(await main(["nope"])).toBe(2);
   expect(await main(["help"])).toBe(0);

@@ -1,11 +1,14 @@
 // Copied from vall-pass/src/crypto.ts (the source of truth: browser client, server tests and this CLI must agree).
-// Re-copy it when Pass changes its scheme; test/unit.test.ts checks a sealed round trip.
+// Re-copy it when Pass changes its scheme (without the generator words, the password-only migration and the self-check);
+// test/unit.test.ts checks round trips, including Argon2id against a known answer.
 // Pass crypto: WebCrypto only, no hand-rolled primitives. Runs in the browser (bundled into /app.js), in Bun (CLI, e2e).
 // Scheme (README "Encryption", pinned: any change here is a new format version, never a silent tweak):
 //   Two-secret key derivation (2SKD, as 1Password): the master password and a 128-bit Secret Key made on the device, never sent to vAll.
-//     password bits = PBKDF2-HMAC-SHA256(NFKC(password), salt 16 B, 600,000 iterations) → 32 B
+//     password bits = Argon2id(NFKC(password), salt 16 B, ops 3, mem 64 MiB, 1 lane) → 32 B  (libsodium.js crypto_pwhash, pinned 0.8.4)
+//                     (keysets made before 2026-12-18 used PBKDF2-HMAC-SHA256, 600,000 iterations: re-wrapped at their next unlock)
 //     secret bits   = HKDF-SHA256(ikm = Secret Key 16 B, salt = account id, info "vall-pass secret key v1") → 32 B
 //     unlock key    = HKDF-SHA256(ikm = password bits ‖ secret bits, salt, info "vall-pass 2SKD v1:<account id>") → AES-256-GCM key
+//                     (Argon2id keysets: info "vall-pass 2SKD argon2id v1:<account id>")
 //     check         = HKDF-SHA256(Secret Key, salt = account id, info "vall-pass secret key check v1") → 16 B, stored, so a wrong
 //                     Secret Key is told apart from a wrong password (it reveals nothing: the Secret Key is 128 random bits).
 //   Secret Key text: "V1-<account id, 6 base32>-<26 base32 = 128 bits, groups 5-5-5-5-6>"; kept on each device and in the Emergency Kit.
@@ -18,7 +21,7 @@
 // Every ciphertext carries AAD naming what it is (keyset, vault, version, member, item), so the server can't swap blobs around.
 // People are named by their public key, not their user id: user ids belong to accounts and may change (ADR 0011), and the
 // public key identifies whose keys these are just as well (vault keys are sealed to it anyway). Vault and item ids are Pass's own.
-type Bytes = Uint8Array<ArrayBuffer>;
+export type Bytes = Uint8Array<ArrayBuffer>;
 const te = new TextEncoder(), td = new TextDecoder();
 const S = crypto.subtle;
 export const b64 = (b: ArrayBuffer | Uint8Array) => {
@@ -33,9 +36,20 @@ export type Box = { iv: string; ct: string };
 export type Sealed = { epk: string; iv: string; ct: string };
 /** Password-only derivation: export files (and, until every keyset is upgraded, the pre-Secret-Key keysets). */
 export type PwKdf = { alg: "PBKDF2-SHA256"; iter: number; salt: string };
-/** A keyset's derivation: password + Secret Key (2SKD). `account` and `check` are not secret. */
-export type Kdf = { alg: "2SKD-PBKDF2-SHA256"; iter: number; salt: string; account: string; check: string };
-export type Keyset = { kdf: Kdf | PwKdf; wrapped_pw: Box; wrapped_rk: Box; public_key: string; private_key: Box };
+/** A keyset's derivation: password (Argon2id) + Secret Key (2SKD). `account` and `check` are not secret. */
+export type Kdf = { alg: "2SKD-ARGON2ID"; ops: number; mem: number; salt: string; account: string; check: string };
+/** MIGRATION (2026-12-18): 2SKD with PBKDF2 for the password; re-wrapped with Argon2id at the next unlock (upgradeKdf). */
+export type Pbkdf2Kdf = { alg: "2SKD-PBKDF2-SHA256"; iter: number; salt: string; account: string; check: string };
+export const ARGON = { ops: 3, mem: 64 * 1024 * 1024 } as const;
+type AnyKdf = Kdf | Pbkdf2Kdf;
+const is2skd = (k: Keyset["kdf"]): k is AnyKdf => k.alg === "2SKD-ARGON2ID" || k.alg === "2SKD-PBKDF2-SHA256";
+let sodium: any = null;
+/** Argon2id from libsodium.js (WebAssembly; audited libsodium, the reference Argon2 code). Loaded on first use. */
+export async function argon2id(pw: string, salt: Uint8Array, ops: number, mem: number) {
+  if (!sodium) { const m = await import("libsodium-wrappers-sumo"); await m.default.ready; sodium = m.default; }
+  return new Uint8Array(sodium.crypto_pwhash(32, te.encode(pw.normalize("NFKC")), salt, ops, mem, sodium.crypto_pwhash_ALG_ARGON2ID13)) as Bytes;
+}
+export type Keyset = { kdf: Kdf | Pbkdf2Kdf | PwKdf; wrapped_pw: Box; wrapped_rk: Box; public_key: string; private_key: Box };
 export type Secret = { pw: string; sk: string } | { rk: string };
 export const KDF_ITER = 600_000;
 const EC = { name: "ECDH", namedCurve: "P-256" } as const;
@@ -90,11 +104,15 @@ export function newSecretKey(account = toBase32(rand(4)).slice(0, 6)): SecretKey
   return { account, raw, text: skText(account, raw) };
 }
 const skCheck = async (sk: SecretKey) => b64(await hkdf(sk.raw, te.encode(sk.account) as Bytes, "vall-pass secret key check v1", 128));
-async function unlockKey(pw: string, kdf: Kdf, sk: SecretKey) {
-  const base = await S.importKey("raw", te.encode(pw.normalize("NFKC")), "PBKDF2", false, ["deriveBits"]);
-  const pwBits = new Uint8Array(await S.deriveBits({ name: "PBKDF2", hash: "SHA-256", salt: unb64(kdf.salt), iterations: kdf.iter }, base, 256)) as Bytes;
+async function unlockKey(pw: string, kdf: AnyKdf, sk: SecretKey) {
+  let pwBits: Bytes;
+  if (kdf.alg === "2SKD-ARGON2ID") pwBits = await argon2id(pw, unb64(kdf.salt), kdf.ops, kdf.mem);
+  else {
+    const base = await S.importKey("raw", te.encode(pw.normalize("NFKC")), "PBKDF2", false, ["deriveBits"]);
+    pwBits = new Uint8Array(await S.deriveBits({ name: "PBKDF2", hash: "SHA-256", salt: unb64(kdf.salt), iterations: kdf.iter }, base, 256)) as Bytes;
+  }
   const skBits = await hkdf(sk.raw, te.encode(kdf.account) as Bytes, "vall-pass secret key v1");
-  return aesKey(await hkdf(cat(pwBits, skBits), unb64(kdf.salt) as Bytes, `vall-pass 2SKD v1:${kdf.account}`));
+  return aesKey(await hkdf(cat(pwBits, skBits), unb64(kdf.salt) as Bytes, kdf.alg === "2SKD-ARGON2ID" ? `vall-pass 2SKD argon2id v1:${kdf.account}` : `vall-pass 2SKD v1:${kdf.account}`));
 }
 async function recoveryKey(rk: string) {
   const base = await S.importKey("raw", base32(rk), "HKDF", false, ["deriveKey"]);
@@ -102,15 +120,17 @@ async function recoveryKey(rk: string) {
 }
 const aad = { pw: (pk: string) => `keyset:${pk}:password`, rk: (pk: string) => `keyset:${pk}:recovery`, sk: (pk: string) => `keyset:${pk}:private` };
 const newPwKdf = (): PwKdf => ({ alg: "PBKDF2-SHA256", iter: KDF_ITER, salt: b64(rand(16)) });
-const newKdf = async (sk: SecretKey): Promise<Kdf> => ({ alg: "2SKD-PBKDF2-SHA256", iter: KDF_ITER, salt: b64(rand(16)), account: sk.account, check: await skCheck(sk) });
+const newKdf = async (sk: SecretKey): Promise<Kdf> => ({ alg: "2SKD-ARGON2ID", ops: ARGON.ops, mem: ARGON.mem, salt: b64(rand(16)), account: sk.account, check: await skCheck(sk) });
 const importPrivate = (pkcs8: Bytes) => S.importKey("pkcs8", pkcs8, EC, false, ["deriveBits"]);
 /** True for a keyset made before Secret Keys (password only): it is upgraded at its next unlock (upgradeKeyset). */
-export const isLegacy = (k: Keyset) => k.kdf.alg !== "2SKD-PBKDF2-SHA256";
+export const isLegacy = (k: Keyset) => !is2skd(k.kdf);
+/** True for a 2SKD keyset still on PBKDF2: re-wrapped with Argon2id after its next unlock (upgradeKdf). */
+export const needsKdfUpgrade = (k: Keyset) => k.kdf.alg === "2SKD-PBKDF2-SHA256";
 /** The keyset's account id (on the Secret Key and the Emergency Kit), or null for a legacy keyset. */
-export const accountOf = (k: Keyset) => (k.kdf.alg === "2SKD-PBKDF2-SHA256" ? k.kdf.account : null);
+export const accountOf = (k: Keyset) => (is2skd(k.kdf) ? k.kdf.account : null);
 /** Checks a Secret Key against a keyset without the password: the right account and the right key. Throws with a plain message. */
 export async function checkSecretKey(k: Keyset, sk: string) {
-  if (k.kdf.alg !== "2SKD-PBKDF2-SHA256") throw new Error("This account has no Secret Key yet.");
+  if (!is2skd(k.kdf)) throw new Error("This account has no Secret Key yet.");
   const p = parseSecretKey(sk);
   if (p.account !== k.kdf.account) throw new Error("That Secret Key belongs to another account.");
   if ((await skCheck(p)) !== k.kdf.check) throw new Error("That Secret Key doesn't match this account.");
@@ -137,7 +157,7 @@ async function accountKey(k: Keyset, secret: Secret) {
   }
   if (isLegacy(k)) throw new Error("This account needs its Secret Key set up first.");
   const sk = await checkSecretKey(k, secret.sk);
-  try { return await open(await unlockKey(secret.pw, k.kdf as Kdf, sk), k.wrapped_pw, aad.pw(k.public_key)); } catch { throw new Error("Wrong master password."); }
+  try { return await open(await unlockKey(secret.pw, k.kdf as AnyKdf, sk), k.wrapped_pw, aad.pw(k.public_key)); } catch { throw new Error("Wrong master password."); }
 }
 const privateOf = async (k: Keyset, ku: Bytes) => importPrivate(await open(await aesKey(ku), k.private_key, aad.sk(k.public_key)));
 /** Unlock with the master password and Secret Key (or the recovery key). Throws on a wrong secret, saying which. */
@@ -150,6 +170,55 @@ export async function rewrapPassword(k: Keyset, secret: Secret, newPw: string, s
   const ku = await accountKey(k, secret), p = parseSecretKey(sk), kdf = await newKdf(p);
   return { kdf, wrapped_pw: await seal(await unlockKey(newPw, kdf, p), ku, aad.pw(k.public_key)) };
 }
+/** MIGRATION (2026-12-18): a 2SKD keyset on PBKDF2, re-wrapped with Argon2id (same password, Secret Key, account key). Call after
+ *  a successful unlock with the same secret. Remove with Pbkdf2Kdf once no keyset uses it. */
+export async function upgradeKdf(k: Keyset, secret: { pw: string; sk: string }) {
+  if (!needsKdfUpgrade(k)) throw new Error("Already upgraded.");
+  const ku = await accountKey(k, secret), p = parseSecretKey(secret.sk), kdf = await newKdf(p);
+  return { kdf, wrapped_pw: await seal(await unlockKey(secret.pw, kdf, p), ku, aad.pw(k.public_key)) };
+}
+
+// ---- admin account recovery (opt-in per org): the account key sealed to the org's recovery public key; README "Admin recovery" ----
+/** The account key itself (enrolling in admin recovery seals it to the org's recovery key). Throws like unlock(). */
+export const accountKeyOf = (k: Keyset, secret: Secret) => accountKey(k, secret);
+/** After an admin recovery: the account key came back sealed to this device's one-time key. Unlocks and sets a new master password. */
+export async function recoverWithAccountKey(k: Keyset, ku: Bytes, newPw: string, sk: string) {
+  const privateKey = await privateOf(k, ku); // proves it's this keyset's account key before anything is stored
+  const p = parseSecretKey(sk), kdf = await newKdf(p);
+  return { kdf, wrapped_pw: await seal(await unlockKey(newPw, kdf, p), ku, aad.pw(k.public_key)), privateKey };
+}
+/** A new ECDH P-256 key pair (org recovery key, a recovery request's one-time key): spki base64 + pkcs8 bytes. */
+export async function newKeyPair() {
+  const pair = await S.generateKey(EC, true, ["deriveBits"]) as CryptoKeyPair;
+  return { publicKey: b64(await S.exportKey("spki", pair.publicKey)), pkcs8: new Uint8Array(await S.exportKey("pkcs8", pair.privateKey)) as Bytes };
+}
+export const importPrivateKey = (pkcs8: Uint8Array) => importPrivate(pkcs8 as Bytes);
+export const recoveryAad = {
+  holder: (org: string, version: number, holderPublicKey: string) => `recovery:${org}:v${version}:holder:${holderPublicKey}`,
+  escrow: (org: string, version: number, memberPublicKey: string) => `recovery:${org}:v${version}:member:${memberPublicKey}`,
+  request: (id: string, memberPublicKey: string) => `recovery-request:${id}:member:${memberPublicKey}`,
+};
+/** The code a member reads out to their admins: 48 bits of SHA-256 of the request's one-time public key. Admins type it, so a
+ *  server that swapped in its own key would be caught. */
+export async function requestCode(publicKey: string) {
+  const h = new Uint8Array(await S.digest("SHA-256", unb64(publicKey)));
+  return Array.from(h.slice(0, 6), (x) => x.toString(16).padStart(2, "0")).join("").match(/.{4}/g)!.join(" ");
+}
+
+// ---- passkey unlock (WebAuthn PRF): the authenticator's PRF output for a random salt → HKDF → AES-256-GCM key over the account key.
+// The PRF secret stays in the authenticator; vAll stores the salt, the credential id and the sealed account key. ----
+const passkeyAad = (pk: string, credId: string) => `keyset:${pk}:passkey:${credId}`;
+const prfKey = async (prf: Uint8Array) => aesKey(await hkdf(new Uint8Array(prf) as Bytes, new Uint8Array(0) as Bytes, "vall-pass passkey unlock v1"));
+export async function wrapForPasskey(k: Keyset, ku: Uint8Array, prf: Uint8Array, credId: string): Promise<Box> {
+  if (prf.length < 32) throw new Error("This passkey didn't give a usable secret.");
+  return seal(await prfKey(prf), new Uint8Array(ku) as Bytes, passkeyAad(k.public_key, credId));
+}
+export async function unlockWithPasskey(k: Keyset, wrapped: Box, prf: Uint8Array, credId: string) {
+  let ku: Bytes;
+  try { ku = await open(await prfKey(prf), wrapped, passkeyAad(k.public_key, credId)); } catch { throw new Error("This passkey doesn't open Pass. Use your master password."); }
+  return privateOf(k, ku);
+}
+
 // ---- vault keys sealed to a member's public key (ECIES) ----
 async function ecdhAes(priv: CryptoKey, pub: CryptoKey, salt: Bytes) {
   const shared = await S.deriveBits({ name: "ECDH", public: pub }, priv, 256);
@@ -172,6 +241,8 @@ export async function unsealRaw(priv: CryptoKey, myPublicKey: string, s: Sealed,
 }
 export const newVaultKey = () => rand(32);
 export const vaultKey = aesKey;
+/** A group's private key sealed to one person in it. A vault key sealed to a group uses vaultKeyAad with the group's public key. */
+export const groupKeyAad = (groupId: string, version: number, memberPublicKey: string) => `group:${groupId}:v${version}:member:${memberPublicKey}`;
 export const itemAad = (itemId: string, vaultId: string) => `item:${itemId}:vault:${vaultId}`;
 export const nameAad = (vaultId: string) => `vault:${vaultId}:name`;
 
@@ -195,6 +266,65 @@ export function generate(o: GenOpts = { length: 20, upper: true, digits: true, s
     const s = Array.from({ length: len }, () => all[pick(all.length)]).join("");
     if (sets.every((set) => [...s].some((ch) => set.includes(ch)))) return s;
   }
+}
+
+// ---- files (attachments and Send): AES-256-GCM over the whole file, binary iv(12) ‖ ciphertext ----
+export const newKey = () => rand(32);
+export async function sealFile(raw: Uint8Array, data: Uint8Array, aadStr: string) {
+  const iv = rand(12);
+  const ct = new Uint8Array(await S.encrypt({ name: "AES-GCM", iv, additionalData: te.encode(aadStr) }, await aesKey(raw as Bytes), data as Bytes));
+  return cat(iv, ct);
+}
+export async function openFile(raw: Uint8Array, blob: Uint8Array, aadStr: string) {
+  return new Uint8Array(await S.decrypt({ name: "AES-GCM", iv: blob.slice(0, 12) as Bytes, additionalData: te.encode(aadStr) }, await aesKey(raw as Bytes), blob.slice(12) as Bytes));
+}
+export const fileAad = (fileId: string, itemId: string) => `file:${fileId}:item:${itemId}`;
+
+// ---- Send (share by link): the key travels in the URL fragment (never sent to vAll); an optional passphrase is mixed in ----
+export const b64url = (u: Uint8Array) => b64(u).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+export const unb64url = (s: string) => unb64(s.replace(/-/g, "+").replace(/_/g, "/") + "===".slice((s.length + 3) % 4));
+export const newSendId = () => b64url(rand(16));
+export const sendAad = (id: string, part: "data" | "file") => `send:${id}:${part}`;
+/** The link key (32 random bytes) plus, with a passphrase, PBKDF2-SHA256 (600k) of it → HKDF → AES-256-GCM key. */
+export async function sendKey(linkKey: Bytes, pass?: { pw: string; salt: string }) {
+  let ikm = linkKey;
+  if (pass) {
+    const base = await S.importKey("raw", te.encode(pass.pw.normalize("NFKC")), "PBKDF2", false, ["deriveBits"]);
+    ikm = cat(linkKey, new Uint8Array(await S.deriveBits({ name: "PBKDF2", hash: "SHA-256", salt: unb64(pass.salt), iterations: KDF_ITER }, base, 256)));
+  }
+  const k = await S.importKey("raw", ikm, "HKDF", false, ["deriveBits"]);
+  return new Uint8Array(await S.deriveBits({ name: "HKDF", hash: "SHA-256", salt: new Uint8Array(0), info: te.encode("vall-pass send v1") }, k, 256));
+}
+export const newSalt = () => b64(rand(16));
+
+// ---- emergency access: the grantor's personal vault key sealed to a trusted person ----
+export const emergencyAad = (id: string, vaultId: string, version: number, granteePublicKey: string) => `emergency:${id}:vault:${vaultId}:v${version}:member:${granteePublicKey}`;
+/** A label only you can read (Send links): sealed to your own public key. */
+export const labelAad = (id: string) => `send:${id}:label`;
+
+// ---- SSH keys: Ed25519 key pairs in OpenSSH format, fingerprints like ssh-keygen -l ----
+const u32 = (n: number) => { const b = new Uint8Array(4); new DataView(b.buffer).setUint32(0, n); return b; };
+const sshStr = (x: Bytes | string) => { const b = typeof x === "string" ? te.encode(x) as Bytes : x; return cat(u32(b.length), b); };
+const join = (...xs: Bytes[]) => xs.reduce((a, b) => cat(a, b), new Uint8Array(0) as Bytes);
+const wrap = (s: string, n = 70) => s.match(new RegExp(`.{1,${n}}`, "g"))!.join("\n");
+/** SHA256 fingerprint of an OpenSSH public key line ("ssh-ed25519 AAAA… comment"), or null if it isn't one. */
+export async function sshFingerprint(publicLine: string) {
+  const m = /^(ssh-ed25519|ssh-rsa|ecdsa-sha2-nistp(?:256|384|521)|sk-ssh-ed25519@openssh\.com|sk-ecdsa-sha2-nistp256@openssh\.com)\s+([A-Za-z0-9+/]+={0,2})(?:\s|$)/.exec(publicLine.trim());
+  if (!m) return null;
+  try { return `SHA256:${b64(await S.digest("SHA-256", unb64(m[2]))).replace(/=+$/, "")}`; } catch { return null; }
+}
+/** A new Ed25519 key pair: OpenSSH private key (unencrypted: it's stored encrypted in the vault) and public key line. */
+export async function sshKeygen(comment = "") {
+  const pair = await S.generateKey({ name: "Ed25519" } as any, true, ["sign", "verify"]) as CryptoKeyPair;
+  const pub = new Uint8Array(await S.exportKey("raw", pair.publicKey)) as Bytes;
+  const seed = new Uint8Array(await S.exportKey("pkcs8", pair.privateKey)).slice(-32) as Bytes;
+  const blob = join(sshStr("ssh-ed25519"), sshStr(pub));
+  const check = rand(4);
+  let priv = join(check, check, sshStr("ssh-ed25519"), sshStr(pub), sshStr(cat(seed, pub)), sshStr(comment));
+  for (let i = 1; priv.length % 8; i++) priv = cat(priv, new Uint8Array([i]));
+  const body = join(te.encode("openssh-key-v1\0") as Bytes, sshStr("none"), sshStr("none"), sshStr(""), u32(1), sshStr(blob), sshStr(priv));
+  const publicKey = `ssh-ed25519 ${b64(blob)}${comment ? ` ${comment}` : ""}`;
+  return { privateKey: `-----BEGIN OPENSSH PRIVATE KEY-----\n${wrap(b64(body))}\n-----END OPENSSH PRIVATE KEY-----\n`, publicKey, fingerprint: (await sshFingerprint(publicKey))! };
 }
 
 // ---- TOTP (RFC 6238), computed on the device ----
@@ -226,29 +356,19 @@ export async function totp(t: Totp, now = Date.now()) {
   return { code: String(bin % 10 ** t.digits).padStart(t.digits, "0"), remaining: t.period - (Math.floor(now / 1000) % t.period) };
 }
 
-// Self-check: bun src/crypto.ts
-if (typeof process !== "undefined" && import.meta.main) {
-  const assert = (c: unknown, m: string) => { if (!c) throw new Error(m); };
-  const rfc = { secret: te.encode("12345678901234567890"), digits: 8, period: 30, algo: "SHA-1" as const };
-  assert((await totp(rfc, 59_000)).code === "94287082", "TOTP RFC 6238 vector T=59");
-  assert((await totp(rfc, 1111111109_000)).code === "07081804", "TOTP RFC 6238 vector T=1111111109");
-  assert(toBase32(base32("JBSWY3DPEHPK3PXP")) === "JBSWY3DPEHPK3PXP", "base32 round trip");
-  const p = generate({ length: 32, upper: true, digits: true, symbols: true });
-  assert(p.length === 32 && /[a-z]/.test(p) && /[A-Z]/.test(p) && /\d/.test(p) && /[^a-zA-Z\d]/.test(p), "generator classes");
-  const { keyset, recoveryKey: rk, secretKey: sk, privateKey } = await createKeyset("correct horse");
-  await unlock(keyset, { pw: "correct horse", sk });
-  assert(await unlock(keyset, { pw: "wrong", sk }).then(() => false, () => true), "wrong password refused");
-  assert(await unlock(keyset, { pw: "correct horse", sk: newSecretKey(accountOf(keyset)!).text }).then(() => false, () => true), "wrong secret key refused");
-  const other = (await createKeyset("x")).keyset;
-  assert(await unlock({ ...keyset, public_key: other.public_key }, { pw: "correct horse", sk }).then(() => false, () => true), "keyset bound to its key pair");
-  const re = await rewrapPassword(keyset, { rk }, "new pw", sk);
-  await unlock({ ...keyset, ...re }, { pw: "new pw", sk });
-  const vk = newVaultKey(), aadV = vaultKeyAad("1", 1, keyset.public_key);
-  const sealed = await sealTo(keyset.public_key, vk, aadV);
-  assert(b64(await unsealRaw(privateKey, keyset.public_key, sealed, aadV)) === b64(vk), "ECIES round trip");
-  assert(await unsealRaw(privateKey, keyset.public_key, sealed, vaultKeyAad("2", 1, keyset.public_key)).then(() => false, () => true), "sealed key bound to its vault");
-  const k = await vaultKey(vk), box = await sealJson(k, { password: "hunter2" }, itemAad("11", "1"));
-  assert((await openJson(k, box, itemAad("11", "1"))).password === "hunter2", "item round trip");
-  assert(await openJson(k, box, itemAad("11", "3")).then(() => false, () => true), "item bound to its vault");
-  console.log("crypto self-check ok");
+// ---- export file: items sealed with a password of the person's choosing (PBKDF2-SHA256 600k → AES-256-GCM), opened by Pass import ----
+export type ExportFile = { format: "vall-pass-export"; version: 1; kdf: PwKdf; iv: string; ct: string };
+const EXPORT_AAD = "vall-pass export v1";
+export async function sealExport(pw: string, data: unknown): Promise<ExportFile> {
+  const kdf = newPwKdf(), b = await seal(await passwordKey(pw, kdf), te.encode(JSON.stringify(data)), EXPORT_AAD);
+  return { format: "vall-pass-export", version: 1, kdf, ...b };
 }
+export async function openExport<T = any>(pw: string, f: ExportFile): Promise<T> {
+  if (f?.format !== "vall-pass-export" || f.kdf?.alg !== "PBKDF2-SHA256" || !(f.kdf.iter >= KDF_ITER && f.kdf.iter <= 10_000_000)) throw new Error("Not a Pass export file.");
+  return JSON.parse(td.decode(await open(await passwordKey(pw, f.kdf), f, EXPORT_AAD)));
+}
+/** Upper-case hex SHA-1 (Have I Been Pwned's range API takes the first 5 characters; the rest is matched here). */
+export async function sha1Hex(s: string) {
+  return Array.from(new Uint8Array(await S.digest("SHA-1", te.encode(s))), (x) => x.toString(16).padStart(2, "0")).join("").toUpperCase();
+}
+
