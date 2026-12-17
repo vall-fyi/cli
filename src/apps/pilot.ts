@@ -25,6 +25,10 @@ const HELP = `vall pilot <command> [--browser id] [--tab id] [--frame id]
   send <command.type> [json]       any allow-listed command, e.g. send page.scroll '{"toBottom":true}'
   workflows                        saved workflows (recordings)
   run-workflow <workflow id>       replay on your browser (--tab to retarget; --input name=value … fills {{name}})
+                                   --hosted: on a fresh hosted browser instead; waits for the run (--minutes N caps it)
+  hosted [list]                    hosted browser sessions and this month's minutes
+  hosted start [--minutes N]       start a hosted browser (prints its session; --wait until its browser is online)
+  hosted end <session id>          end a hosted browser
   runs | run <run id>              history (a run's answer and every step)
   trace <run id> [-o file.json]    a run's trace: steps, commands, screenshots, console and network in time order
   console | network [--tab id]     console messages / network requests the browser reported
@@ -55,7 +59,7 @@ async function post(path: string, body: unknown) {
   return r.json() as Promise<any>;
 }
 
-export const SPEC = { multi: ["input"], alias: { b: "browser", t: "tab", o: "out" } };
+export const SPEC = { multi: ["input"], bool: ["hosted", "wait"], alias: { b: "browser", t: "tab", o: "out" } };
 /** run-workflow's body: --input name=value (repeatable) → inputs for the workflow's {{name}} placeholders. */
 export const runBody = (p: Parsed, browserId: string, tabId?: number) =>
   ({ browserId, tabId, inputs: p.multi.input?.length ? pairs(p.multi.input, "--input") : undefined });
@@ -147,8 +151,27 @@ export async function pilot(argv: string[]) {
       return out(await run(type, payload));
     }
     case "workflows": return out((await api<any[]>("pilot", "GET", "/workflows")).map((w) => ({ id: w.id, name: w.name, steps: w.steps.length, lastStatus: w.lastStatus })));
+    case "hosted": {
+      const sub = pos[0] ?? "list";
+      if (sub === "list") { const r = await api<any>("pilot", "GET", "/hosted"); return out({ usage: r.usage, sessions: r.data.map((x: any) => ({ id: x.id, state: x.state, browserId: x.browserId, runId: x.runId, minutes: x.minutes, createdAt: x.createdAt })) }); }
+      if (sub === "end") return out(await post(`/hosted/${encodeURIComponent(pos[1] ?? die("vall pilot hosted end <session id>", 2))}/end`, {}));
+      if (sub !== "start") return die("vall pilot hosted [list] | start [--minutes N] [--wait] | end <id>", 2);
+      let s = await post("/hosted", { minutes: num(str(p, "minutes"), "--minutes") });
+      while (has(p, "wait") && ["queued", "starting"].includes(s.state)) { await Bun.sleep(2000); s = await api<any>("pilot", "GET", `/hosted/${s.id}`); }
+      return out(s);
+    }
     case "run-workflow": {
       const id = pos[0] ?? die("vall pilot run-workflow <workflow id>", 2);
+      if (has(p, "hosted")) {
+        const h = (await post(`/workflows/${encodeURIComponent(id)}/run`, { hosted: true, minutes: num(str(p, "minutes"), "--minutes"), inputs: runBody(p, "", undefined).inputs })).hosted;
+        info(`hosted session ${h.id}: ${h.state}`);
+        let s = h;
+        while (!["ended", "failed"].includes(s.state)) { await Bun.sleep(3000); s = await api<any>("pilot", "GET", `/hosted/${h.id}`); }
+        const r = s.runId ? await api<any>("pilot", "GET", `/runs/${s.runId}`) : null;
+        out({ hostedSessionId: s.id, runId: s.runId, ok: r?.status === "done", result: r?.answer ?? s.reason });
+        if (r?.status !== "done") process.exitCode = 1;
+        return;
+      }
       const r = await post(`/workflows/${encodeURIComponent(id)}/run`, runBody(p, await browser(), tabId));
       out({ runId: r.runId, ok: r.ok, result: r.answer });
       if (!r.ok) process.exitCode = 1;
