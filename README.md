@@ -32,6 +32,7 @@ Docs: https://vall.fyi/docs/platform/cli
 | `links` | `shorten list get pause resume check seal delete stats campaigns export import`, `receipt verify <file>` (offline Ed25519 check of a sealed link) |
 | `pass` | `ls get otp`, decrypted locally with your master password (was pass.js) |
 | `pilot` | `browsers tabs active-tab open reload close activate screenshot text html links forms tables frames click type send workflows run-workflow runs run ask` (was Pilot's `pilot` binary) |
+| `review` | `<owner/name> <pr>` or a PR URL (queue, wait, print findings; `--depth`, `--full`, `--ai`, `--gate major` exits 1), `audit <owner/name> [--ref] [-o report.md]`, `show list audits findings repos` |
 | `shots` | `<url> [-o file] [options]`, `list` (was shots.mjs) |
 | `tasks` | `projects list my show add move assign comment done` |
 | `update` | the latest vall: through npm / bun when installed that way, else the release binary (checksum verified) |

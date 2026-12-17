@@ -84,3 +84,21 @@ test("pilot run-workflow: --input name=value (repeatable) → inputs; none → n
   expect(runBody(p, "b1", 7)).toEqual({ browserId: "b1", tabId: 7, inputs: { who: "Ann", q: "a=b" } });
   expect(runBody(parse(["run-workflow", "42"], SPEC), "b1")).toEqual({ browserId: "b1", tabId: undefined, inputs: undefined });
 });
+
+test("review: PR targets, severity gate, usage errors → 2 without a network call", async () => {
+  const { prTarget, gateHits } = await import("../src/apps/review");
+  expect(prTarget("acme/api", "42")).toEqual({ repo: "acme/api", pr: 42 });
+  expect(prTarget("acme/api#7")).toEqual({ repo: "acme/api", pr: 7 });
+  expect(prTarget("https://github.com/acme/api.js/pull/9/files")).toEqual({ repo: "acme/api.js", pr: 9 });
+  expect(prTarget("https://github.com/acme/api.js/pull/9")).toEqual({ repo: "acme/api.js", pr: 9 });
+  expect(prTarget("acme/api")).toBeNull();
+  const fs = [{ severity: "major", status: "open", posted: "inline" }, { severity: "critical", status: "fixed", posted: "inline" }, { severity: "critical", status: "open", posted: "filtered" }, { severity: "minor", status: "open", posted: "summary" }];
+  expect(gateHits(fs, "major").length).toBe(1);
+  expect(gateHits(fs, "nit").length).toBe(2);
+  expect(gateHits(fs, "critical").length).toBe(0);
+  expect(await main(["review"])).toBe(0);
+  expect(await main(["review", "nope"])).toBe(2);
+  expect(await main(["review", "acme/api", "1", "--gate", "huge"])).toBe(2);
+  expect(await main(["review", "acme/api", "1", "--depth", "huge"])).toBe(2);
+  expect(await main(["review", "audit"])).toBe(2);
+});

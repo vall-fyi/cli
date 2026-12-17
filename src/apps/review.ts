@@ -1,0 +1,130 @@
+// vall review: AI review of a pull request (or a whole-repository audit) from the terminal or a coding agent, with a severity
+// gate for CI. Queues through Review's public API (POST /api/v1/reviews, /api/v1/audits), waits, prints the findings.
+import { parse, has, str } from "../core/args";
+import { writeFile } from "node:fs/promises";
+import { api, request } from "../core/http";
+import { die, info, json, log, table } from "../core/out";
+
+const HELP = `vall review <owner/name> <pr> | <pull request URL>   review a pull request, wait, print the findings
+    [--depth quick|standard|deep] [--full] [--ai manual|own:<provider>:<model>] [--gate critical|major|minor|nit]
+    [--no-wait] [--timeout seconds]
+vall review audit <owner/name> [--ref branch|tag|sha] [--gate severity] [-o report.md] [--no-wait]
+                                                       audit a whole repository (one a day; counts as a review)
+vall review show <review id>                           one review or audit with its findings
+vall review list [-r owner/name] [--pr n]              recent reviews
+vall review audits [-r owner/name]                     recent audits
+vall review findings [-r owner/name] [--severity s] [--status open|fixed|dismissed]
+vall review repos                                      connected repositories
+
+--gate exits 1 when open findings at or above that severity remain (for CI and agents).`;
+
+export const SEVERITIES = ["nit", "minor", "major", "critical"];
+const DONE = new Set(["done", "skipped", "failed", "cancelled"]);
+
+/** "owner/name 42", "owner/name#42" or a GitHub pull request URL → { repo, pr }. */
+export function prTarget(a?: string, b?: string): { repo: string; pr: number } | null {
+  const m = /^(?:https?:\/\/github\.com\/)?([\w.-]+\/[\w.-]+?)(?:\/pull\/|#)(\d+)(?:[/?#].*)?$/i.exec(a ?? "");
+  if (m) return { repo: m[1]!, pr: Number(m[2]) };
+  if (a && /^[\w.-]+\/[\w.-]+$/.test(a) && b && /^[1-9][0-9]*$/.test(b)) return { repo: a, pr: Number(b) };
+  return null;
+}
+/** Open findings at or above `gate` (posted ones; filtered findings never count). */
+export function gateHits(findings: any[], gate: string) {
+  const floor = SEVERITIES.indexOf(gate);
+  return findings.filter((f) => f.status === "open" && f.posted !== "filtered" && SEVERITIES.indexOf(f.severity) >= floor);
+}
+const sevRank = (f: any) => -SEVERITIES.indexOf(f.severity);
+function printFindings(fs: any[]) {
+  const shown = fs.filter((f) => f.posted !== "filtered").sort((a, b) => sevRank(a) - sevRank(b));
+  if (!shown.length) return log("No findings.");
+  for (const f of shown) log(`${f.severity.toUpperCase().padEnd(8)} ${f.path}${f.line ? `:${f.line}` : ""}  ${f.title}${f.status !== "open" ? ` (${f.status})` : ""}`);
+}
+
+async function wait(path: string, timeoutS: number) {
+  const t = Date.now();
+  let told = "";
+  for (;;) {
+    const x = await api("review", "GET", path);
+    if (DONE.has(x.status)) return x;
+    if (x.status !== told) {
+      told = x.status;
+      info(x.status === "waiting" ? `waiting for a Manual reply (AI task ${x.aiTask ?? "?"}: answer it in Org → AI or with your agent)` : `${x.status}…`);
+    }
+    if (Date.now() - t > timeoutS * 1000) return die(`still ${x.status} after ${timeoutS}s (id ${x.id}); vall review show ${x.id}`, 3);
+    await new Promise((r) => setTimeout(r, 3000));
+  }
+}
+function finish(x: any, gate: string | undefined, asJson: boolean) {
+  if (asJson) json(x);
+  else {
+    log(`${x.repo}${x.prNumber ? `#${x.prNumber}` : ""}: ${x.status}${x.outcome ? `, ${x.outcome}` : ""}${x.mergeRisk || x.risk ? ` · risk ${x.mergeRisk ?? x.risk}` : ""}`);
+    if (x.error) log(`error: ${x.error}`);
+    if (x.summary) log(`\n${x.summary}\n`);
+    printFindings(x.findingList ?? []);
+  }
+  if (x.status === "failed") process.exitCode = 1;
+  if (gate) {
+    const hits = gateHits(x.findingList ?? [], gate);
+    if (hits.length) { info(`gate: ${hits.length} open finding${hits.length === 1 ? "" : "s"} at ${gate} or above`); process.exitCode = 1; }
+  }
+}
+
+export async function review(argv: string[]) {
+  const p = parse(argv, { bool: ["full", "no-wait"], alias: { r: "repo", o: "out" } });
+  const [cmd, a, b] = p._;
+  if (has(p, "help") || !cmd) return log(HELP);
+  const gate = str(p, "gate");
+  if (gate && !SEVERITIES.includes(gate)) return die("--gate is critical, major, minor or nit", 2);
+  const timeout = Number(str(p, "timeout") ?? 1800);
+  const enc = encodeURIComponent;
+  switch (cmd) {
+    case "repos": {
+      const r = await api("review", "GET", "/repos");
+      return has(p, "json") ? json(r.data) : table(r.data.map((x: any) => [x.fullName, x.paused ? "paused" : "active", x.reviews, x.settings?.depth ?? ""]), ["REPOSITORY", "STATE", "REVIEWS", "DEPTH"]);
+    }
+    case "list": case "ls": {
+      const r = await api("review", "GET", "/reviews", { query: { repo: str(p, "repo"), pr: str(p, "pr"), limit: 30 } });
+      return has(p, "json") ? json(r.data) : table(r.data.map((x: any) => [x.id, `${x.repo}#${x.prNumber}`, x.status, x.findings ?? "", x.mergeRisk ?? "", String(x.createdAt).slice(0, 16).replace("T", " ")]),
+        ["ID", "PULL REQUEST", "STATUS", "FINDINGS", "RISK", "CREATED"]);
+    }
+    case "audits": {
+      const r = await api("review", "GET", "/audits", { query: { repo: str(p, "repo") } });
+      return has(p, "json") ? json(r.data) : table(r.data.map((x: any) => [x.id, x.repo, x.ref ?? "", x.status, x.risk ?? "", `${x.findings} (${x.critical} critical)`, String(x.createdAt).slice(0, 16).replace("T", " ")]),
+        ["ID", "REPOSITORY", "REF", "STATUS", "RISK", "FINDINGS", "CREATED"]);
+    }
+    case "findings": {
+      const r = await api("review", "GET", "/findings", { query: { repo: str(p, "repo"), severity: str(p, "severity"), status: str(p, "status"), category: str(p, "category"), limit: 50 } });
+      return has(p, "json") ? json(r.data) : table(r.data.map((f: any) => [f.severity, f.status, f.prNumber ? `${f.repo}#${f.prNumber}` : `${f.repo} audit`, `${f.path}${f.line ? `:${f.line}` : ""}`, f.title]),
+        ["SEVERITY", "STATUS", "WHERE", "FILE", "TITLE"]);
+    }
+    case "show": {
+      if (!a) return die("vall review show <review id>", 2);
+      const x = await api("review", "GET", `/reviews/${enc(a)}`);
+      return finish(x.prNumber === 0 ? await api("review", "GET", `/audits/${enc(a)}`) : x, gate, has(p, "json"));
+    }
+    case "audit": {
+      if (!a || !/^[\w.-]+\/[\w.-]+$/.test(a)) return die("vall review audit <owner/name> [--ref main]", 2);
+      const q = await api("review", "POST", "/audits", { body: { repo: a, ...(str(p, "ref") ? { ref: str(p, "ref") } : {}) } });
+      info(`audit queued: ${q.url}`);
+      if (has(p, "no-wait")) return has(p, "json") ? json(q) : log(q.id);
+      const x = await wait(`/audits/${enc(q.id)}`, timeout);
+      const out = str(p, "out");
+      if (out && x.status === "done") {
+        const res = await request("review", "GET", `/audits/${enc(q.id)}`, { query: { format: "markdown" }, headers: { accept: "text/markdown" } });
+        await writeFile(out, Buffer.from(await res.arrayBuffer()));
+        info(`report: ${out}`);
+      }
+      return finish(x, gate, has(p, "json"));
+    }
+    default: {
+      const t = prTarget(cmd, a);
+      if (!t) return die(`Unknown command "${cmd}".\n\n${HELP}`, 2);
+      const depth = str(p, "depth");
+      if (depth && !["quick", "standard", "deep"].includes(depth)) return die("--depth is quick, standard or deep", 2);
+      const q = await api("review", "POST", "/reviews", { body: { repo: t.repo, prNumber: t.pr, mode: has(p, "full") ? "full" : "incremental", ...(depth ? { depth } : {}), ...(str(p, "ai") ? { ai: str(p, "ai") } : {}) } });
+      if (has(p, "no-wait")) return has(p, "json") ? json(q) : log(q.id);
+      info(`review queued (${q.id})`);
+      return finish(await wait(`/reviews/${enc(q.id)}`, timeout), gate, has(p, "json"));
+    }
+  }
+}

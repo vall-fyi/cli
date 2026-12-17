@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- `vall review owner/name 42` (or a PR URL): queues an AI review in vAll Review, waits and prints the findings;
+  `--depth quick|standard|deep`, `--full`, `--ai`, `--no-wait`, and `--gate critical|major|minor|nit` exits 1 while open
+  findings at or above it remain (CI, coding agents). `vall review audit owner/name [--ref] [-o report.md]` audits a whole
+  repository; `show`, `list`, `audits`, `findings`, `repos`.
 - `vall env export -f yaml|docker`: YAML (`KEY: "value"`) and a Docker `--env-file` (refused when a value spans lines).
 - `vall pilot run-workflow <id> --input name=value …` fills the workflow's `{{name}}` inputs. Pilot now answers a failed
   browser command with 422 (was 502); the CLI reads that answer (needs the Pilot deploy of 2026-12-15).

@@ -13,6 +13,7 @@ import { links } from "./apps/links";
 import { notify } from "./apps/notify";
 import { pass } from "./apps/pass";
 import { pilot } from "./apps/pilot";
+import { review } from "./apps/review";
 import { shots } from "./apps/shots";
 import { tasks } from "./apps/tasks";
 import { takeOidcFlag, UsageError } from "./core/args";
@@ -40,6 +41,7 @@ Apps
   notify                send notifications, see where they went          vall notify send "Deploy finished" -s low --wait
   pass                  read secrets (decrypted locally)                 vall pass get "Work/GitHub"
   pilot                 drive your Chrome through the Pilot extension    vall pilot text --tab 12
+  review                AI review of a pull request, repo audits, gates  vall review owner/repo 42 --gate major
   shots                 screenshots and PDFs of pages                    vall shots https://example.com --full
   tasks                 projects and tasks                               vall tasks list -p NTS
   api                   any app's API                                    vall api tasks GET /tasks -q status=Review
@@ -55,7 +57,7 @@ Docs: https://vall.fyi/docs/platform/cli`;
 
 const COMMANDS: Record<string, (argv: string[]) => Promise<unknown>> = {
   login, logout: () => logout(), whoami, ci, org, orgs: (a) => org(["list", ...a]), apps, api: apiCmd, update, token, mcp,
-  env, files, flags, hooks, links, notify, pass, pilot, shots, tasks,
+  env, files, flags, hooks, links, notify, pass, pilot, review, shots, tasks,
   version: async () => log(VERSION), help: async () => log(HELP),
 };
 
