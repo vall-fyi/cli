@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.4.6 (2026-12-18)
 
 - `vall review`: Bitbucket Cloud pull requests (`https://bitbucket.org/workspace/repo/pull-requests/14`); `vall review local` reads Bitbucket remotes.
 
