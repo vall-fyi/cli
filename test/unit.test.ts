@@ -125,3 +125,12 @@ test("cron exec: ping paths go before the query, rid added", async () => {
   expect(withPath("https://cron.vall.fyi/ping/pk_K/db?env=prod", "/start", "r1")).toBe("https://cron.vall.fyi/ping/pk_K/db/start?env=prod&rid=r1");
   expect(withPath("https://cron.vall.fyi/ping/T/", "/0")).toBe("https://cron.vall.fyi/ping/T/0");
 });
+
+import { checksOf } from "../src/apps/monitor";
+test("monitor apply: YAML list or {checks}, snake_case to camelCase", () => {
+  const doc = Bun.YAML.parse("- name: API\n  url: https://x.example.com\n  interval_sec: 60\n  alert_destinations: []\n");
+  expect(checksOf(doc)).toEqual({ checks: [{ name: "API", url: "https://x.example.com", intervalSec: 60, alertDestinations: [] }] });
+  expect(checksOf({ checks: [{ name: "a" }], prune: true }).prune).toBe(true);
+  expect(() => checksOf([{ url: "x" }])).toThrow("needs a name");
+  expect(() => checksOf("x")).toThrow();
+});
