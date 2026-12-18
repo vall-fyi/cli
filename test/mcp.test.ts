@@ -4,6 +4,7 @@ import { afterAll, beforeEach, expect, test } from "bun:test";
 import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { resolveSettings, globMatch } from "../src/mcp/config";
 import { isReadOnly, toolName } from "../src/mcp/server";
+import * as PC from "../src/apps/pass/crypto";
 
 const T = `${import.meta.dir}/.tmp-mcptest-${process.pid}`;
 rmSync(T, { recursive: true, force: true });
@@ -25,8 +26,25 @@ const NOTIFY = [
   { name: "send_notification", description: "Send a notification to a channel", inputSchema: { type: "object" }, annotations: { readOnlyHint: false } },
   { name: "list_destinations", description: "Where notifications go", inputSchema: { type: "object" }, annotations: { readOnlyHint: true } },
 ];
+// stand-in Pass: its /mcp lists request_item (with public_key) and its REST "approves" by sealing to the posted one-time key
+const PASS = [
+  { name: "request_item", description: "Ask for one item", inputSchema: { type: "object", properties: { item: { type: "string" }, reason: { type: "string" }, public_key: { type: "string" } }, required: ["reason", "public_key"] }, annotations: { readOnlyHint: false } },
+  { name: "get_agent_request", description: "State", inputSchema: { type: "object", properties: { id: { type: "string" } } }, annotations: { readOnlyHint: true } },
+];
+const passReqs = new Map<string, { pk: string; body: any }>();
 const srv = Bun.serve({ port: 0, async fetch(req) {
   const u = new URL(req.url), j = (x: unknown, s = 200) => Response.json(x, { status: s });
+  if (u.pathname === "/pass/api/v1/agent-requests" && req.method === "POST") {
+    const b = (await req.json()) as any, id = String(100 + passReqs.size);
+    passReqs.set(id, { pk: b.public_key, body: b });
+    return j({ id, status: "pending", code: "x", approve_url: "https://pass/agents" }, 201);
+  }
+  const pr = u.pathname.match(/^\/pass\/api\/v1\/agent-requests\/(\d+)$/);
+  if (pr && req.method === "GET") {
+    const r = passReqs.get(pr[1]!)!;
+    const ans = { name: "GitHub", url: null, field: "password", value: `pw-for-${r.body.item}` };
+    return j({ id: pr[1], status: "delivered", item_id: "9", sealed: await PC.sealTo(r.pk, new TextEncoder().encode(JSON.stringify(ans)) as PC.Bytes, PC.agentAad(pr[1]!, "9", r.pk)) });
+  }
   if (u.pathname === "/registry.json") return j({ apps: [
     { id: "tasks", name: "Tasks", summary: "Boards and todo lists." }, { id: "notify", name: "Notify", summary: "Send notifications." },
     { id: "files", name: "Files", summary: "Every file." }, { id: "gone", name: "Gone", summary: "x", available: false }] });
@@ -49,7 +67,7 @@ const srv = Bun.serve({ port: 0, async fetch(req) {
     seen.push(`${app}:${bearer}`);
     const msg = (await req.json()) as any;
     const ok = (result: unknown) => j({ jsonrpc: "2.0", id: msg.id, result });
-    if (msg.method === "tools/list") return ok({ tools: app === "tasks" ? TASKS : NOTIFY });
+    if (msg.method === "tools/list") return ok({ tools: app === "tasks" ? TASKS : app === "pass" ? PASS : NOTIFY });
     if (msg.method === "tools/call") {
       calls.push({ app, org: t.org, ...msg.params });
       // an answer with extra fields: must come back unchanged
@@ -61,7 +79,7 @@ const srv = Bun.serve({ port: 0, async fetch(req) {
 } });
 const BASE = `http://127.0.0.1:${srv.port}`;
 const ENV: Record<string, string> = { ...process.env as any, HOME: T, VALL_CONFIG_DIR: `${T}/cfg`, VALL_KEYRING: "0", VALL_NO_BROWSER: "1", VALL_API_KEY: "", VALL_ORG: "",
-  VALL_ACCOUNTS_URL: BASE, VALL_REGISTRY_URL: `${BASE}/registry.json`, VALL_TASKS_URL: `${BASE}/tasks`, VALL_NOTIFY_URL: `${BASE}/notify`, VALL_FILES_URL: `${BASE}/files` };
+  VALL_ACCOUNTS_URL: BASE, VALL_REGISTRY_URL: `${BASE}/registry.json`, VALL_TASKS_URL: `${BASE}/tasks`, VALL_NOTIFY_URL: `${BASE}/notify`, VALL_FILES_URL: `${BASE}/files`, VALL_PASS_URL: `${BASE}/pass` };
 delete ENV.VALL_TOKEN_TTL;
 const signIn = () => {
   writeFileSync(`${T}/cfg/credentials.json`, JSON.stringify({ session: "vk_cli_test" }));
@@ -277,5 +295,21 @@ test("not signed in: the server still starts; tools say vall login", async () =>
   await c.init();
   const r = await c.call("vall_apps");
   expect(r.isError).toBe(true); expect(c.textOf(r)).toContain("vall login");
+  await c.close();
+});
+
+test("pass_request_item: the one-time key is made here, the answer opened here; Pass's tool never sees a public_key from the agent", async () => {
+  const c = client(["--apps", "pass"]);
+  await c.init();
+  const tools = (await c.req("tools/list")).result.tools as any[];
+  const ri = tools.find((t) => t.name === "pass_request_item");
+  expect(ri.inputSchema.properties.public_key).toBeUndefined();
+  expect(ri.inputSchema.required).toEqual(["reason"]);
+  const r = await c.call("pass_request_item", { item: "42", reason: "deploy" });
+  expect(c.textOf(r)).toContain("pw-for-42");
+  expect(r.isError).toBeUndefined();
+  expect([...passReqs.values()].at(-1)!.pk.length).toBeGreaterThan(80); // a real P-256 spki key, made by vall mcp
+  expect(calls.some((x) => x.app === "pass")).toBe(false); // not forwarded to Pass's /mcp
+  expect(c.textOf(await c.call("pass_get_agent_request", { id: "nope" }))).toContain("Unknown request");
   await c.close();
 });

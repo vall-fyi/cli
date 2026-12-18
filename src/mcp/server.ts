@@ -9,6 +9,7 @@ import { appUrl } from "../core/http";
 import { CliError } from "../core/out";
 import { VERSION } from "../version";
 import { globMatch, type Resolved } from "./config";
+import * as PassAgent from "../apps/pass/request";
 
 export type Tool = { name: string; description?: string; inputSchema?: unknown; annotations?: { readOnlyHint?: boolean; [k: string]: unknown }; [k: string]: unknown };
 export type AppInfo = { id: string; name: string; summary: string };
@@ -20,6 +21,31 @@ export type Backend = {
   rpc(app: string, method: string, params?: unknown): Promise<any>;
 };
 export class NoMcp extends Error {}
+
+// Pass agent access runs here, not through Pass's /mcp: the one-time key is made in this process and the answer is opened here, so
+// the secret never passes through Pass (apps/pass/request.ts). The agent sees request_item without public_key.
+const PASS_WAIT_S = Math.max(5, Number(process.env.VALL_MCP_PASS_WAIT_S ?? 120));
+function localTool(app: string, t: Tool): Tool {
+  if (app !== "pass" || t.name !== "request_item") return t;
+  const s = (t.inputSchema ?? {}) as { properties?: Record<string, unknown>; required?: string[] };
+  const { public_key: _pk, ...props } = s.properties ?? {};
+  return { ...t, description: "Ask for one Pass item (a password, username, 2FA code…). A person approves in Pass; the secret is sealed to a key made by vall mcp and opened here. " +
+      "Give item (id) or query, and a reason. Waits up to 2 minutes; then call get_agent_request with the id.",
+    inputSchema: { ...s, properties: props, required: (s.required ?? []).filter((x) => x !== "public_key") } };
+}
+const answerText = (o: PassAgent.Outcome) => o.answer
+  ? `${o.answer.name}${o.answer.url ? ` (${o.answer.url})` : ""}, ${o.answer.field}:\n${typeof o.answer.value === "string" ? o.answer.value : JSON.stringify(o.answer.value, null, 2)}`
+  : o.status === "pending" ? `Still waiting for approval. Call pass_get_agent_request {"id": "${o.id}"} to keep waiting.`
+  : o.status === "delivered" ? "Already delivered: an answer is handed out once. Ask again." : `Request ${o.status}.`;
+async function passAgent(name: string, a: any) {
+  if (name === "get_agent_request") {
+    if (!PassAgent.known(String(a?.id ?? ""))) return text("Unknown request here (requests and their keys live only in this vall mcp process). Ask again with pass_request_item.", true);
+    return text(answerText(await PassAgent.wait(String(a.id), PASS_WAIT_S)));
+  }
+  const r = await PassAgent.ask({ item: a?.item, vault: a?.vault, query: a?.query, field: a?.field, reason: String(a?.reason ?? ""), client: a?.client ?? "vall mcp" });
+  const o = await PassAgent.wait(r.id, PASS_WAIT_S);
+  return text(o.status === "pending" ? `Waiting for a person to approve in Pass (code ${r.code}): ${r.approveUrl}\n${answerText(o)}` : answerText(o), !o.answer && o.status !== "pending");
+}
 
 /** The MCP name of an app's tool: <app>_<tool>, only [A-Za-z0-9_-], at most 64 characters (Claude Code and Codex check). */
 export const toolName = (app: string, name: string) => `${app}_${name.replace(/[^A-Za-z0-9_-]/g, "_")}`.slice(0, 64);
@@ -95,7 +121,7 @@ export function createServer(o: { settings: Resolved; backend: Backend; notify: 
   }
   if (TOOLS_TTL < 86_400_000) setInterval(() => { refresh().catch(() => {}); }, TOOLS_TTL).unref?.();
   /** The tools of one app as this server exposes them (renamed, read-only / exclude rules applied). */
-  const exposed = (app: string, tools: Tool[]) => tools
+  const exposed = (app: string, tools: Tool[]) => tools.map((t) => localTool(app, t))
     .filter((t) => !settings.readOnly || isReadOnly(t))
     .map((t) => ({ ...t, name: toolName(app, t.name), _orig: t.name }))
     .filter((t) => !settings.exclude.some((p) => globMatch(p, t.name) || globMatch(p, t._orig)));
@@ -206,6 +232,7 @@ export function createServer(o: { settings: Resolved; backend: Backend; notify: 
       return text(enabled.has(app) || !app ? `Unknown tool ${name}${settings.readOnly ? " (read-only: tools that write are hidden)" : ""}.`
         : `${name}: load the app first with vall_enable {"app": "${app}"}.`, true);
     }
+    if (r.app === "pass" && (r.name === "request_item" || r.name === "get_agent_request")) return passAgent(r.name, args ?? {});
     return backend.rpc(r.app, "tools/call", { name: r.name, arguments: args ?? {} });
   }
 

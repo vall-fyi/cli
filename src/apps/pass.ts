@@ -6,6 +6,7 @@ import { die, info, log, table } from "../core/out";
 import { configDir, readJson, writeJson } from "../core/config";
 import * as C from "./pass/crypto";
 import * as A from "./pass/agent";
+import * as R from "./pass/request";
 import { existsSync, mkdirSync } from "node:fs";
 import { join } from "node:path";
 
@@ -32,6 +33,11 @@ SSH
                                       an SSH agent with the SSH keys in Pass (memory only; prints SSH_AUTH_SOCK=…).
                                       --confirm asks here before each signature; stops after MIN idle minutes
                                       (default 60, capped by your organization's session policy) or Ctrl+C
+
+AI agents (no master password: a person approves each reveal in Pass; the vault must allow agents)
+  request ITEM_ID | --query "what" [--vault ID] [--field password|username|url|notes|totp|item|custom:LABEL]
+          --reason "why" [--wait SECONDS] [--json]
+                                      prints the field once approved. Needs pass:agent (\`vall login\` has it)
 
 The master password is asked for in the terminal (not echoed), or read from VALL_PASS_MASTER_PASSWORD.
 The Secret Key (from your Emergency Kit) is asked for once and kept in the config dir (0600), or read from VALL_PASS_SECRET_KEY.
@@ -220,9 +226,25 @@ async function sshAgent(s: Session, p: ReturnType<typeof parse>) {
   setInterval(() => { if (Date.now() - last > idle * 60_000) end(`Stopped after ${idle} idle minutes.`); }, 15_000);
   await new Promise(() => {});
 }
+/** vall pass request: an agent asks for one item without the master password; a person approves in Pass. */
+async function request(item: string | undefined, p: ReturnType<typeof parse>) {
+  const reason = str(p, "reason"), query = str(p, "query");
+  if (!reason || (!item && !query)) throw new UsageError("vall pass request ITEM_ID | --query \"what\" --reason \"why\" [--field password] [--wait 600]");
+  const r = await R.ask({ item, query, vault: str(p, "vault"), field: str(p, "field"), reason, client: process.env.VALL_AGENT_NAME || "vall CLI" });
+  info(`Waiting for approval in Pass. Code: ${r.code}\n${r.approveUrl}`);
+  const out = await R.wait(r.id, Math.min(3600, Math.max(10, Number(str(p, "wait") ?? 600) || 600)));
+  if (!out.answer) {
+    if (out.status === "pending") await api("pass", "DELETE", `/agent-requests/${r.id}`).catch(() => {});
+    return die(out.status === "pending" ? "Not approved in time (request cancelled)." : `Request ${out.status}.`, 1);
+  }
+  if (has(p, "json")) return log(JSON.stringify(out.answer, null, 2));
+  const v = out.answer.value;
+  log(typeof v === "string" ? v : JSON.stringify(v, null, 2));
+}
 export async function pass(argv: string[]) {
-  const p = parse(argv, { multi: ["set"], bool: ["yes", "password-stdin", "generate", "confirm"] });
+  const p = parse(argv, { multi: ["set"], bool: ["yes", "password-stdin", "generate", "confirm", "json"] });
   const [cmd, ref, a3, a4] = p._;
+  if (cmd === "request" && !has(p, "help")) return request(ref, p);
   const CMDS = ["ls", "get", "otp", "vaults", "members", "add", "edit", "rm", "mkvault", "share", "role", "unshare", "ssh-agent"];
   if (has(p, "help") || !cmd || !CMDS.includes(cmd) || (!["ls", "vaults", "ssh-agent"].includes(cmd) && !ref)) return log(HELP);
   if (cmd === "share" && !a3) throw new UsageError("vall pass share \"Vault\" EMAIL [--role view|edit|admin]");

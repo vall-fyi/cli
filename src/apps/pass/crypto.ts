@@ -396,3 +396,25 @@ export async function sha1Hex(s: string) {
   return Array.from(new Uint8Array(await S.digest("SHA-1", te.encode(s))), (x) => x.toString(16).padStart(2, "0")).join("").toUpperCase();
 }
 
+
+// ---- agent access (README "Agent access"): the approver's browser seals the one field an agent asked for to the agent's one-time
+// ECDH P-256 key (sealTo). The AAD names the request, the item and that key, so Pass can't move an answer to another request. ----
+export const agentAad = (id: string, itemId: string, agentPublicKey: string) => `agent:${id}:item:${itemId}:key:${agentPublicKey}`;
+export type AgentAnswer = { name: string; url: string | null; field: string; value: string | Record<string, string> | null };
+/** The answer for one field: password, username, url, notes, totp (the current code, never the secret), custom:<label>, or item
+ *  (every text field, custom fields as custom:<label>, the current code as totp; no files or passkeys). */
+export async function agentAnswer(d: Record<string, any>, field: string): Promise<AgentAnswer> {
+  const str = (x: unknown) => (typeof x === "string" && x ? x : null);
+  const code = async () => { const t = str(d.totp) ? parseTotp(d.totp) : null; return t ? (await totp(t)).code : null; };
+  let value: AgentAnswer["value"];
+  if (field === "totp") value = await code();
+  else if (field === "item") {
+    const o: Record<string, string> = {};
+    for (const [k, x] of Object.entries(d)) if (typeof x === "string" && x && !["type", "name", "totp"].includes(k)) o[k] = x;
+    for (const c of Array.isArray(d.custom) ? d.custom : []) if (str(c?.label) && str(c?.value)) o[`custom:${c.label}`] = c.value;
+    const t = await code(); if (t) o.totp = t;
+    value = o;
+  } else if (field.startsWith("custom:")) value = str((Array.isArray(d.custom) ? d.custom : []).find((c: any) => c?.label === field.slice(7))?.value);
+  else value = str(d[field]);
+  return { name: String(d.name ?? ""), url: str(d.url), field, value };
+}
