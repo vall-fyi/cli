@@ -6,7 +6,7 @@ import { api, request } from "../core/http";
 import { die, info, json, log, table } from "../core/out";
 import { readText, run } from "../core/sys";
 
-const HELP = `vall review <owner/name> <pr> | <pull or merge request URL>   review a GitHub PR or GitLab MR, wait, print findings
+const HELP = `vall review <owner/name> <pr> | <pull or merge request URL>   review a GitHub/Bitbucket PR or GitLab MR, wait, print findings
     [--depth quick|standard|deep] [--full] [--ai manual|own:<provider>:<model>] [--gate critical|major|minor|nit]
     [--no-wait] [--timeout seconds]
 vall review audit <owner/name> [--ref branch|tag|sha] [--gate severity] [-o report.md] [--no-wait]
@@ -25,10 +25,12 @@ vall review repos                                      connected repositories
 export const SEVERITIES = ["nit", "minor", "major", "critical"];
 const DONE = new Set(["done", "skipped", "failed", "cancelled"]);
 
-/** "owner/name 42", "owner/name#42", "group/sub/project!42", a GitHub pull request URL or a GitLab merge request URL → { repo, pr }. */
+/** "owner/name 42", "owner/name#42", "group/sub/project!42", a GitHub or Bitbucket pull request URL or a GitLab merge request URL → { repo, pr }. */
 export function prTarget(a?: string, b?: string): { repo: string; pr: number } | null {
   const m = /^(?:https?:\/\/github\.com\/)?([\w.-]+\/[\w.-]+?)(?:\/pull\/|#)(\d+)(?:[/?#].*)?$/i.exec(a ?? "");
   if (m) return { repo: m[1]!, pr: Number(m[2]) };
+  const bb = /^https?:\/\/(?:www\.)?bitbucket\.org\/([\w.-]+\/[\w.-]+)\/pull-requests\/(\d+)(?:[/?#].*)?$/i.exec(a ?? "");
+  if (bb) return { repo: bb[1]!, pr: Number(bb[2]) };
   const g = /^https?:\/\/[^/\s]+\/([\w.-]+(?:\/[\w.-]+)+?)\/-\/merge_requests\/(\d+)(?:[/?#].*)?$/i.exec(a ?? "") ?? /^([\w.-]+(?:\/[\w.-]+)+)!(\d+)$/.exec(a ?? "");
   if (g) return { repo: g[1]!, pr: Number(g[2]) };
   if (a && /^[\w.-]+(?:\/[\w.-]+)+$/.test(a) && b && /^[1-9][0-9]*$/.test(b)) return { repo: a, pr: Number(b) };

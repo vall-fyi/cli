@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- `vall review`: Bitbucket Cloud pull requests (`https://bitbucket.org/workspace/repo/pull-requests/14`); `vall review local` reads Bitbucket remotes.
+
 ## 0.4.5 (2026-12-18)
 
 - `vall review`: GitLab merge requests (`https://gitlab.com/group/sub/project/-/merge_requests/12`, `group/sub/project!12`, `group/sub/project 12`); `vall review local` reads GitLab and other non-GitHub remotes.
