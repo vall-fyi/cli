@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.4.3 (2026-12-18)
+
+- `vall pass ssh-agent`: serves the SSH keys in Pass (Ed25519, ECDSA, RSA) from memory on a 0600 socket; `--vault`, `--confirm`, `--idle`.
+- `vall pass request`: an agent asks for one item field; a person approves in Pass; the answer is sealed to a one-time key made here.
+- `vall mcp`: `pass_request_item` / `pass_get_agent_request` run locally, so the secret never passes through Pass's MCP.
+
 ## 0.4.2 (2026-12-18)
 
 - `vall pass add|edit|rm|mkvault|share|role|unshare|vaults|members`: write and admin commands (API key needs `pass:write`).
