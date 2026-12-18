@@ -97,12 +97,13 @@ export async function env(argv: string[], prog = "vall env") {
       throw e;
     }
   };
-  const values = async () => {
+  // use: what the values are for (the environment's policies may refuse export or showing; runtime-only allows run only)
+  const values = async (use: "run" | "export" = "run") => {
     const key = !oidcMode() && envKey("env");
     const w = key && !has(p, "no-cache") ? { url: appUrl("env"), project: needProject(), env: envName + (folder ? `#folder=${folder}` : "") + (personal ? "#personal" : ""), key } : null;
     const offline = (why: string) => { const c = w && cache.read(w); if (!c) return null; info(`${prog}: ${why}; using cached values from ${cache.ago(c.age)} ago`); return c.vars; };
     let res: Response;
-    try { res = await request("env", "GET", envPath("/vars"), { query: { values: 1, reason: str(p, "reason"), ...scope } }); }
+    try { res = await request("env", "GET", envPath("/vars"), { query: { values: 1, use, reason: str(p, "reason"), ...scope } }); }
     catch (e) { if (e instanceof Unreachable) { const c = offline(e.message); if (c) return c; } throw e; }
     if (!res.ok) {
       if (w && [401, 403, 404].includes(res.status)) cache.wipe(w); // revoked or no access: don't keep serving old secrets
@@ -111,7 +112,8 @@ export async function env(argv: string[], prog = "vall env") {
     }
     const m: Record<string, string> = {};
     for (const v of list<Var>(await res.json())) if (v.value !== null && v.value !== undefined) m[v.key] = v.value;
-    if (w) cache.write(w, m);
+    // the environment says no local cache (policy), or values are dynamic (they expire): keep none
+    if (w) { if (res.headers.get("x-vall-env-cache") === "off") cache.wipe(w); else cache.write(w, m); }
     return m;
   };
   switch (cmd ?? "run") {
@@ -130,7 +132,7 @@ export async function env(argv: string[], prog = "vall env") {
       return has(p, "json") ? log(JSON.stringify(es, null, 2)) : table(es.map((e) => [e.slug, e.protected ? "protected" : ""]));
     }
     case "ls": {
-      const vs = list<Var>(await api("env", "GET", envPath("/vars"), { query: { values: has(p, "values") ? 1 : undefined, reason: has(p, "values") ? str(p, "reason") : undefined, ...scope } }));
+      const vs = list<Var>(await api("env", "GET", envPath("/vars"), { query: { values: has(p, "values") ? 1 : undefined, use: has(p, "values") ? "show" : undefined, reason: has(p, "values") ? str(p, "reason") : undefined, ...scope } }));
       if (has(p, "json")) return log(JSON.stringify(vs, null, 2));
       const tag = (v: Var) => [v.folder ?? "", v.personal ? "personal" : ""].filter(Boolean).join(" ");
       if (has(p, "values")) return table(vs.map((v) => [v.key, kindOf(v), `v${v.version}`, v.value ?? "", tag(v)]));
@@ -195,7 +197,7 @@ export async function env(argv: string[], prog = "vall env") {
         const [vs, chk] = await Promise.all([api<any>("env", "GET", envPath("/vars")), api<{ required: string[] }>("env", "GET", envPath("/validate")).catch(() => ({ required: [] }))]);
         text = [...new Set([...list<Var>(vs).map((v) => v.key), ...(chk.required ?? [])])].sort().map((k) => `${k}=\n`).join("");
       } else {
-        const m = await values(), ks = Object.keys(m).sort();
+        const m = await values("export"), ks = Object.keys(m).sort();
         // docker: an --env-file (KEY=value, no quotes, one line each), so values with a line break can't go there
         const multi = fmt === "docker" ? ks.filter((k) => /[\r\n]/.test(m[k]!)) : [];
         if (multi.length) return die(`--format docker: ${multi.join(", ")} span${multi.length === 1 ? "s" : ""} several lines, which an --env-file can't hold; use dotenv or json.`, 2);

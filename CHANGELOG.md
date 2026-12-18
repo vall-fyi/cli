@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- `vall env run|export|ls -v`: say what values are for (`use=run|export|show`), so Env's environment policies (runtime-only, no file export) apply; no offline cache when Env says `x-vall-env-cache: off` (policy "no local cache", or dynamic values), and an older copy is wiped.
+
 ## 0.4.3 (2026-12-18)
 
 - `vall pass ssh-agent`: serves the SSH keys in Pass (Ed25519, ECDSA, RSA) from memory on a 0600 socket; `--vault`, `--confirm`, `--idle`.

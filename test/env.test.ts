@@ -4,7 +4,8 @@ import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync
 
 const T = `${import.meta.dir}/.tmp-envtest-${process.pid}`;
 rmSync(T, { recursive: true, force: true }); mkdirSync(`${T}/repo/.git`, { recursive: true });
-let mode: "ok" | "503" | "403" = "ok";
+let mode: "ok" | "503" | "403" = "ok", noCache = false;
+const uses: (string | null)[] = [];
 const puts: { path: string; body: any }[] = [];
 let srv = Bun.serve({ port: 0, fetch: route });
 let URL_ = `http://127.0.0.1:${srv.port}`;
@@ -13,6 +14,8 @@ async function route(req: Request) {
   if (mode === "503") return new Response("down", { status: 503 });
   if (mode === "403") return j({ error: "forbidden: revoked" }, 403);
   if (u.pathname === "/api/v1/projects") return j([{ slug: "vall-keys", name: "vAll provider keys", system: true }, { slug: "p", name: "P" }]);
+  if (u.pathname === "/api/v1/projects/p/envs/dev/vars" && u.searchParams.get("values")) uses.push(u.searchParams.get("use"));
+  if (u.pathname === "/api/v1/projects/p/envs/dev/vars" && noCache) return Response.json([{ key: "A", secret: true, value: "it's 1", version: 1 }], { headers: { "x-vall-env-cache": "off" } });
   if (u.pathname === "/api/v1/projects/p/envs/dev/vars") return j([{ key: "A", secret: true, value: u.searchParams.get("values") ? "it's 1" : undefined, version: 1 }, { key: "B", secret: false, value: "x\"y", version: 2 }]);
   if (u.pathname === "/api/v1/projects/p/envs/dev/validate") return j({ ok: false, required: ["A", "C"], missing: ["C"] });
   if (req.method === "PUT") { puts.push({ path: u.pathname, body: await req.json() }); return j({ version: 3 }); }
@@ -94,3 +97,19 @@ test("ls -v, validate exit code, init, projects marks vall-keys, managed command
   expect(puts.length).toBe(n);
   expect(existsSync(`${T}/cfg/config.json`)).toBe(false);
 });
+
+test("policies: run/export/ls -v say what values are for; x-vall-env-cache: off keeps (and leaves) no offline copy", async () => {
+  uses.length = 0;
+  await venv(echoA); await venv(["export"]); await venv(["ls", "-v"]);
+  expect(uses).toEqual(["run", "export", "show"]);
+  rmSync(`${T}/cache`, { recursive: true, force: true });
+  expect((await venv(echoA)).code).toBe(0);
+  expect(readdirSync(`${T}/cache`).length).toBe(1);
+  noCache = true;
+  const r = await venv(echoA);
+  expect(r.code).toBe(0); expect(r.out).toBe("it's 1");
+  expect(readdirSync(`${T}/cache`).length).toBe(0); // the old copy is gone too
+  noCache = false; mode = "503";
+  expect((await venv(echoA)).code).not.toBe(0); // nothing to fall back to
+  mode = "ok";
+}, 30_000);
