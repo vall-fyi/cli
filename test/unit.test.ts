@@ -25,8 +25,12 @@ test("pass crypto copy: keyset unlock + sealed vault key + item round trip", asy
   const raw = C.newVaultKey();
   const sealed = await C.sealTo(keyset.public_key, raw, C.vaultKeyAad("1", 1, keyset.public_key));
   const key = await C.vaultKey(await C.unsealRaw(priv, keyset.public_key, sealed, C.vaultKeyAad("1", 1, keyset.public_key)));
-  const box = await C.sealJson(key, { name: "GitHub", password: "p" }, C.itemAad("9", "1"));
-  expect(await C.openJson(key, box, C.itemAad("9", "1"))).toEqual({ name: "GitHub", password: "p" });
+  const box = await C.sealJson(key, { name: "GitHub", password: "p" }, C.itemAad("9", "1", 2));
+  expect(await C.openJson(key, box, C.itemAad("9", "1", 2))).toEqual({ name: "GitHub", password: "p" });
+  await expect(C.openJson(key, box, C.itemAad("9", "1", 3))).rejects.toThrow(); // revision-bound: an old ciphertext can't pass as newer
+  expect(C.pwRuleError("short", { min: 12, classes: null })).toContain("12");
+  const g = C.generate(C.genOpts({ length: 8, upper: true, digits: false, symbols: false }, { min: 20, classes: 4 }));
+  expect(g.length).toBe(20); expect(C.pwClasses(g)).toBe(4);
   await expect(C.unlock(keyset, { pw: "wrong", sk })).rejects.toThrow("Wrong master password.");
   await expect(C.unlock(keyset, { pw: "correct horse battery staple", sk: C.newSecretKey(C.accountOf(keyset)!).text })).rejects.toThrow("That Secret Key doesn't match this account.");
 }, 30_000);

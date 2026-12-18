@@ -91,12 +91,20 @@ async function session(needItems = true) {
     } catch { info(`warning: vault ${v.id} doesn't open`); }
   }
   const items: Item[] = [];
+  // Tamper protection (as the browser): the AAD names item, vault and revision; the newest revision seen here is remembered per item
+  // (pass-revisions.json), and an older one served later is skipped with a warning.
+  const seen = needItems ? readJson<Record<string, number>>(`pass-revisions-${account}.json`, {}) : {};
   if (needItems) for (const i of await all("pass", "/items")) {
     const v = vaults.get(i.vault_id);
     if (!v) continue;
-    try { const d = await C.openJson(v.key, i.data, C.itemAad(i.id, i.vault_id)); items.push({ id: i.id, vault_id: i.vault_id, revision: i.revision, key_version: i.key_version, path: `${v.name}/${d.name}`, d }); }
-    catch { info(`warning: item ${i.id} doesn't open`); }
+    let d: Record<string, any>;
+    try { d = await C.openJson(v.key, i.data, i.bound === false ? C.itemAadV1(i.id, i.vault_id) : C.itemAad(i.id, i.vault_id, i.revision)); } // MIGRATION: itemAadV1
+    catch { info(`warning: item ${i.id} doesn't open (integrity check failed)`); continue; }
+    if ((seen[i.id] ?? 0) > i.revision) { info(`warning: item ${i.id} is older than this computer saw before (rolled back?): skipped`); continue; }
+    seen[i.id] = i.revision;
+    items.push({ id: i.id, vault_id: i.vault_id, revision: i.revision, key_version: i.key_version, path: `${v.name}/${d.name}`, d });
   }
+  if (needItems) writeJson(`pass-revisions-${account}.json`, Object.keys(seen).length > 20000 ? {} : seen);
   return { me, priv, vaults, items };
 }
 type Session = Awaited<ReturnType<typeof session>>;
@@ -111,11 +119,20 @@ function itemByRef(s: Session, ref: string) {
   if (hits.length !== 1) return die(hits.length ? `"${ref}" matches ${hits.length} items; use "Vault/Item".` : `No item "${ref}" (vall pass ls lists them).`);
   return hits[0]!;
 }
-function newPassword(p: ReturnType<typeof parse>) {
+/** A generated password (always within the org's password rules), or a typed one checked against them; null when neither was asked for. */
+function newPassword(p: ReturnType<typeof parse>, s: Session, typed: string | null) {
+  const rules = s.me.policy?.pwRules as C.PwRules | null | undefined;
+  if (typed != null) {
+    const e = C.pwRuleError(typed, rules);
+    if (e) return die(e);
+    return typed;
+  }
   if (has(p, "generate")) {
     const n = Number(str(p, "length") ?? 24);
     if (!Number.isInteger(n) || n < 8 || n > 128) throw new UsageError("--length 8 to 128");
-    return C.generate({ length: n, upper: true, digits: true, symbols: true });
+    const o = C.genOpts({ length: n, upper: true, digits: true, symbols: true }, rules);
+    if (o.length > n) info(`Your organization needs at least ${o.length} characters: generated ${o.length}.`);
+    return C.generate(o);
   }
   return null;
 }
@@ -127,18 +144,37 @@ async function person(email: string) {
   if (!p.public_key) return die(`${email} hasn't set up Pass yet: they open Pass once in the browser.`);
   return p as { user_id: string; email: string; public_key: string; role: string };
 }
+/** Public key pinning (as the browser): the first key seen for a person is kept here (pass-pins.json, SHA-256 per user id); a different
+ *  key later stops the command unless --yes says the person compared fingerprints. */
+async function checkKeys(s: Session, list: { user_id: string; email?: string; public_key: string }[], p: ReturnType<typeof parse>) {
+  const file = `pass-pins-${s.me.user}.json`, pins = readJson<Record<string, string>>(file, {});
+  for (const x of list) {
+    if (x.user_id === s.me.user || !x.public_key) continue;
+    const kh = new Bun.CryptoHasher("sha256").update(C.unb64(x.public_key)).digest("hex");
+    if (pins[x.user_id] && pins[x.user_id] !== kh) {
+      info(`${x.email ?? x.user_id} has a different key than this computer saw before (fingerprint now ${await C.fingerprint(x.public_key)}). That happens when someone starts over, or if someone swapped in their own key.`);
+      await confirm("Compared the fingerprint with them, and trust the new key?", p);
+    }
+    pins[x.user_id] = kh;
+  }
+  writeJson(file, pins);
+}
 /** New vault key: sealed to every remaining member and group, every item re-encrypted, in one call (as the browser does). */
-async function rekey(s: Session, v: Vault, remove: string[]) {
+async function rekey(s: Session, v: Vault, remove: string[], p: ReturnType<typeof parse>) {
   const ms = await api("pass", "GET", `/vaults/${v.id}/members`);
   const keep = ms.data.filter((m: any) => !remove.includes(m.user_id));
   if (keep.some((m: any) => !m.public_key)) return die("A member has no keys. Try again later.");
+  await checkKeys(s, keep, p);
   if (ms.groups?.some((g: any) => g.rotate_pending)) return die("A group of this vault is getting a new key. Try again after its next member unlocks Pass.");
   const raw = C.newVaultKey(), key = await C.vaultKey(raw), next = v.key_version + 1;
   const its = (await all("pass", "/items")).filter((i: any) => i.vault_id === v.id);
   await api("pass", "POST", `/vaults/${v.id}/rotate`, { body: { from_version: v.key_version, remove, name: await C.sealJson(key, { name: v.name }, C.nameAad(v.id)),
     members: await Promise.all(keep.map(async (m: any) => ({ user_id: m.user_id, wrapped_key: await C.sealTo(m.public_key, raw, C.vaultKeyAad(v.id, next, m.public_key)) }))),
     groups: await Promise.all((ms.groups ?? []).map(async (g: any) => ({ group_id: g.group_id, wrapped_key: await C.sealTo(g.public_key, raw, C.vaultKeyAad(v.id, next, g.public_key)) }))),
-    items: await Promise.all(its.map(async (i: any) => ({ id: i.id, data: await C.sealJson(key, await C.openJson(v.key, i.data, C.itemAad(i.id, v.id)), C.itemAad(i.id, v.id)) }))) } });
+    items: await Promise.all(its.map(async (i: any) => {
+      const d = await C.openJson(v.key, i.data, i.bound === false ? C.itemAadV1(i.id, v.id) : C.itemAad(i.id, v.id, i.revision)).catch(() => die(`Item ${i.id} doesn't open (integrity check): nothing changed.`));
+      return { id: i.id, revision: i.revision, data: await C.sealJson(key, d, C.itemAad(i.id, v.id, i.revision + 1)) };
+    })), aad: 2 } });
 }
 
 export async function pass(argv: string[]) {
@@ -190,10 +226,10 @@ export async function pass(argv: string[]) {
     const d: Record<string, any> = { type, name };
     for (const k of ["username", "url", "notes", "totp"] as const) { const x = str(p, k); if (x) d[k] = x; }
     if (d.totp && !C.parseTotp(d.totp)) return die("--totp: not a base32 secret or otpauth:// link.");
-    const pw = pwIn ?? newPassword(p);
+    const pw = newPassword(p, s, pwIn);
     if (pw) d.password = pw;
     const id = (await api("pass", "POST", "/ids")).id as string;
-    await api("pass", "POST", "/items", { body: { id, vault_id: v.id, key_version: v.key_version, data: await C.sealJson(v.key, d, C.itemAad(id, v.id)) } });
+    await api("pass", "POST", "/items", { body: { aad: 2, id, vault_id: v.id, key_version: v.key_version, data: await C.sealJson(v.key, d, C.itemAad(id, v.id, 1)) } });
     if (has(p, "json")) return log(JSON.stringify({ id, path: `${v.name}/${name}` }));
     log(`Added ${v.name}/${name}`);
     if (has(p, "generate")) info("Password generated: vall pass get shows it.");
@@ -211,10 +247,10 @@ export async function pass(argv: string[]) {
       if (k === "totp" && val && !C.parseTotp(val)) return die("totp: not a base32 secret or otpauth:// link.");
       if (val === "") delete d[k]; else d[k] = val;
     }
-    const pw = pwIn ?? newPassword(p);
+    const pw = newPassword(p, s, pwIn);
     if (pw) d.password = pw;
     if (!d.name) return die("An item needs a name.");
-    await api("pass", "PUT", `/items/${it.id}`, { body: { key_version: v.key_version, revision: it.revision, data: await C.sealJson(v.key, d, C.itemAad(it.id, v.id)) } });
+    await api("pass", "PUT", `/items/${it.id}`, { body: { aad: 2, key_version: v.key_version, revision: it.revision, data: await C.sealJson(v.key, d, C.itemAad(it.id, v.id, it.revision + 1)) } });
     return log(`Changed ${v.name}/${d.name}`);
   }
   if (cmd === "rm") {
@@ -237,6 +273,7 @@ export async function pass(argv: string[]) {
     const fp = await C.fingerprint(who.public_key);
     info(`${who.email}: key fingerprint ${fp}. Check it with them (Pass → Settings shows theirs).`);
     await confirm(`Share ${v.name} with ${who.email} (${ROLE[role]})?`, p);
+    await checkKeys(s, [who], p);
     const r = await api("pass", "POST", `/vaults/${v.id}/members`, { body: { user_id: who.user_id, role, key_version: v.key_version,
       wrapped_key: await C.sealTo(who.public_key, v.raw, C.vaultKeyAad(v.id, v.key_version, who.public_key)) } });
     return log(`Shared ${v.name} with ${who.email} (${ROLE[r.role]}${r.role !== role ? ": they're a viewer in the org" : ""})`);
@@ -253,6 +290,6 @@ export async function pass(argv: string[]) {
   if (!m) return die(`${a3} isn't a member of ${v.name}.`);
   if (m.user_id === s.me.user) return die("You can't remove yourself here: leave the vault in the browser.");
   await confirm(`Remove ${m.email} from ${v.name}? The vault gets a new key; treat what they already saw as exposed.`, p);
-  await rekey(s, v, [m.user_id]);
+  await rekey(s, v, [m.user_id], p);
   log(`Removed ${m.email} from ${v.name}; the vault has a new key`);
 }

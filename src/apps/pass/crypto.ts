@@ -243,7 +243,14 @@ export const newVaultKey = () => rand(32);
 export const vaultKey = aesKey;
 /** A group's private key sealed to one person in it. A vault key sealed to a group uses vaultKeyAad with the group's public key. */
 export const groupKeyAad = (groupId: string, version: number, memberPublicKey: string) => `group:${groupId}:v${version}:member:${memberPublicKey}`;
-export const itemAad = (itemId: string, vaultId: string) => `item:${itemId}:vault:${vaultId}`;
+/** An item's AAD names the item, its vault and its revision (tamper protection, 2026-12-18): a ciphertext moved to another item or
+ *  vault, or an older revision served under a newer number, fails to decrypt. Clients also remember the newest revision they saw per
+ *  item, so an older revision served as current is flagged (client.ts revisionCheck). Every write sends `aad: 2` and encrypts for the
+ *  revision the server will store (current + 1; 1 for a new item). */
+export const itemAad = (itemId: string, vaultId: string, revision: number) => `item:${itemId}:vault:${vaultId}:rev:${revision}`;
+/** MIGRATION (2026-12-18): items written before revision binding (items.bound = false). Opened once with this, then re-written bound
+ *  by the next person who can edit the vault. Remove with the bound column once `select count(*) from items where not bound` is 0. */
+export const itemAadV1 = (itemId: string, vaultId: string) => `item:${itemId}:vault:${vaultId}`;
 export const nameAad = (vaultId: string) => `vault:${vaultId}:name`;
 
 /** Short public-key fingerprint to compare out of band. */
@@ -258,6 +265,23 @@ export type GenOpts = { length: number; upper: boolean; digits: boolean; symbols
 function pick(n: number) {
   const lim = Math.floor(2 ** 32 / n) * n, buf = new Uint32Array(1);
   for (;;) { crypto.getRandomValues(buf); if (buf[0] < lim) return buf[0] % n; }
+}
+/** Org password rules (policy, Settings → Organization policies): the shortest length and how many kinds of characters (lower,
+ *  upper, digits, symbols) new and generated item passwords need. Checked here, in the browser and the CLI: the server never sees a password. */
+export type PwRules = { min: number | null; classes: number | null };
+export const pwClasses = (pw: string) => [/[a-z]/, /[A-Z]/, /\d/, /[^a-zA-Z\d]/].filter((r) => r.test(pw)).length;
+/** Null when `pw` meets the rules, else what's missing (one sentence). */
+export function pwRuleError(pw: string, r?: PwRules | null) {
+  if (!r) return null;
+  if (r.min && [...pw].length < r.min) return `Your organization needs passwords of at least ${r.min} characters.`;
+  if (r.classes && pwClasses(pw) < r.classes) return `Your organization needs passwords with ${r.classes} of: lowercase, uppercase, digits, symbols.`;
+  return null;
+}
+/** Generator options that always meet the rules: at least the minimum length, digits and symbols turned on when needed. */
+export function genOpts(o: GenOpts, r?: PwRules | null): GenOpts {
+  const length = Math.max(o.length | 0, r?.min ?? 0, 8), need = r?.classes ?? 0;
+  const digits = o.digits || need >= 3, symbols = o.symbols || need >= 4;
+  return { length, upper: true, digits, symbols };
 }
 export function generate(o: GenOpts = { length: 20, upper: true, digits: true, symbols: true }) {
   const sets = [SETS.lower, o.upper && SETS.upper, o.digits && SETS.digits, o.symbols && SETS.symbols].filter(Boolean) as string[];
