@@ -1,7 +1,7 @@
 {
   "name": "vall-cli",
   "private": true,
-  "version": "0.4.4",
+  "version": "0.4.5",
   "type": "module",
   "description": "vall: one command line for every vAll app (source of @vall.fyi/cli)",
   "scripts": {
