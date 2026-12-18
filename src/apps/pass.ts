@@ -3,8 +3,11 @@
 import { parse, has, str, UsageError } from "../core/args";
 import { all, api } from "../core/http";
 import { die, info, log, table } from "../core/out";
-import { readJson, writeJson } from "../core/config";
+import { configDir, readJson, writeJson } from "../core/config";
 import * as C from "./pass/crypto";
+import * as A from "./pass/agent";
+import { existsSync, mkdirSync } from "node:fs";
+import { join } from "node:path";
 
 const HELP = `vall pass <command>
 
@@ -23,6 +26,12 @@ Write (needs pass:write: \`vall login\`, or a key with Read and write)
   share "Vault" EMAIL [--role view|edit|admin] [--yes]   seal the vault key to their public key (fingerprint shown first)
   role "Vault" EMAIL view|edit|admin
   unshare "Vault" EMAIL --yes         remove them: the vault gets a new key, every item is re-encrypted here
+
+SSH
+  ssh-agent [--vault V] [--socket PATH] [--confirm] [--idle MIN]
+                                      an SSH agent with the SSH keys in Pass (memory only; prints SSH_AUTH_SOCK=…).
+                                      --confirm asks here before each signature; stops after MIN idle minutes
+                                      (default 60, capped by your organization's session policy) or Ctrl+C
 
 The master password is asked for in the terminal (not echoed), or read from VALL_PASS_MASTER_PASSWORD.
 The Secret Key (from your Emergency Kit) is asked for once and kept in the config dir (0600), or read from VALL_PASS_SECRET_KEY.
@@ -177,17 +186,53 @@ async function rekey(s: Session, v: Vault, remove: string[], p: ReturnType<typeo
     })), aad: 2 } });
 }
 
+/** vall pass ssh-agent: serves the SSH key items you can open (or one vault's) until Ctrl+C or the idle limit. */
+async function sshAgent(s: Session, p: ReturnType<typeof parse>) {
+  const only = str(p, "vault") ? vaultByName(s, str(p, "vault")!) : null;
+  const keys: A.AgentKey[] = [];
+  for (const it of s.items.filter((i) => i.d.type === "ssh_key" && i.d.private_key && (!only || i.vault_id === only.id))) {
+    try { keys.push(await A.loadKey(String(it.d.private_key), it.path)); } catch (e) { info(`skipped ${it.path}: ${(e as Error).message}`); }
+  }
+  if (!keys.length) return die(only ? `No usable SSH keys in ${only.name}.` : "No usable SSH keys in your vaults (Pass → New item → SSH key).");
+  const idleMax = s.me.policy?.idleMax as number | null | undefined, want = Number(str(p, "idle") ?? 60);
+  if (!Number.isInteger(want) || want < 1 || want > 1440) throw new UsageError("--idle 1 to 1440 minutes");
+  const idle = Math.min(want, idleMax ?? 1440);
+  const fallback = join(configDir(), "pass-agent.sock");
+  const path = str(p, "socket") ?? (process.env.XDG_RUNTIME_DIR ? join(process.env.XDG_RUNTIME_DIR, "vall-pass-agent.sock") : fallback);
+  if (path === fallback && !existsSync(configDir())) mkdirSync(configDir(), { recursive: true, mode: 0o700 });
+  const confirmEach = has(p, "confirm");
+  if (confirmEach && !process.stdin.isTTY) return die("--confirm needs a terminal to ask in.", 2);
+  let last = Date.now(), asking: Promise<boolean> = Promise.resolve(true);
+  const stop = A.serve(path, () => keys, async (k) => {
+    last = Date.now();
+    if (confirmEach) { // one question at a time
+      asking = asking.then(() => { process.stderr.write(`Sign with ${k.comment}? [y/N] `); return /^y(es)?$/i.test((prompt("") ?? "").trim()); });
+      if (!(await asking)) { info(`refused: ${k.comment}`); return false; }
+    }
+    info(`${new Date().toISOString().slice(11, 19)} signed with ${k.comment}`);
+    return true;
+  });
+  for (const k of keys) info(`${k.comment}  ${await A.fingerprint(k.blob)}`);
+  log(`SSH_AUTH_SOCK=${path}; export SSH_AUTH_SOCK;`);
+  info(`${keys.length} key${keys.length === 1 ? "" : "s"} served. Stops after ${idle} idle minutes, or Ctrl+C. Keys are in memory only.`);
+  const end = (why: string) => { stop(); info(why); process.exit(0); };
+  process.on("SIGINT", () => end("Stopped.")); process.on("SIGTERM", () => end("Stopped."));
+  setInterval(() => { if (Date.now() - last > idle * 60_000) end(`Stopped after ${idle} idle minutes.`); }, 15_000);
+  await new Promise(() => {});
+}
 export async function pass(argv: string[]) {
-  const p = parse(argv, { multi: ["set"], bool: ["yes", "password-stdin", "generate"] });
+  const p = parse(argv, { multi: ["set"], bool: ["yes", "password-stdin", "generate", "confirm"] });
   const [cmd, ref, a3, a4] = p._;
-  const CMDS = ["ls", "get", "otp", "vaults", "members", "add", "edit", "rm", "mkvault", "share", "role", "unshare"];
-  if (has(p, "help") || !cmd || !CMDS.includes(cmd) || (!["ls", "vaults"].includes(cmd) && !ref)) return log(HELP);
+  const CMDS = ["ls", "get", "otp", "vaults", "members", "add", "edit", "rm", "mkvault", "share", "role", "unshare", "ssh-agent"];
+  if (has(p, "help") || !cmd || !CMDS.includes(cmd) || (!["ls", "vaults", "ssh-agent"].includes(cmd) && !ref)) return log(HELP);
   if (cmd === "share" && !a3) throw new UsageError("vall pass share \"Vault\" EMAIL [--role view|edit|admin]");
   if (cmd === "role" && (!a3 || !a4 || !ROLE_IN[a4])) throw new UsageError("vall pass role \"Vault\" EMAIL view|edit|admin");
   if (cmd === "unshare" && !a3) throw new UsageError("vall pass unshare \"Vault\" EMAIL --yes");
   const pwIn = has(p, "password-stdin") ? await readStdin() : null; // before the master password prompt takes the terminal
   const s = await session(!["vaults", "members", "mkvault", "share", "role"].includes(cmd));
+  // (ssh-agent needs the items: the SSH keys are in them)
 
+  if (cmd === "ssh-agent") return sshAgent(s, p);
   if (cmd === "ls") {
     const sorted = s.items.sort((a, b) => a.path.localeCompare(b.path));
     if (has(p, "json")) return log(JSON.stringify(sorted.map((i) => i.path), null, 2));
