@@ -106,6 +106,8 @@ test("review: PR targets, severity gate, usage errors → 2 without a network ca
   expect(prTarget("https://gitlab.com/grp/sub/api/-/merge_requests/12/diffs")).toEqual({ repo: "grp/sub/api", pr: 12 });
   expect(prTarget("https://git.example.com/grp/api/-/merge_requests/3")).toEqual({ repo: "grp/api", pr: 3 });
   expect(prTarget("https://bitbucket.org/acme/api.js/pull-requests/14/diff")).toEqual({ repo: "acme/api.js", pr: 14 });
+  expect(prTarget("https://dev.azure.com/Acme/Core%20Team/_git/api%20js/pullrequest/12?_a=files")).toEqual({ repo: "acme/Core Team/api js", pr: 12 });
+  expect(prTarget("https://acme.visualstudio.com/Core/_git/api/pullrequest/3")).toEqual({ repo: "acme/Core/api", pr: 3 });
   expect(prTarget("grp/sub/api!5")).toEqual({ repo: "grp/sub/api", pr: 5 });
   expect(prTarget("grp/sub/api", "6")).toEqual({ repo: "grp/sub/api", pr: 6 });
   const fs = [{ severity: "major", status: "open", posted: "inline" }, { severity: "critical", status: "fixed", posted: "inline" }, { severity: "critical", status: "open", posted: "filtered" }, { severity: "minor", status: "open", posted: "summary" }];
@@ -125,6 +127,9 @@ test("review: PR targets, severity gate, usage errors → 2 without a network ca
   expect(remoteRepo("https://gitlab.com/acme/sub/api.git")).toBe("acme/sub/api");
   expect(remoteRepo("git@gitlab.example.com:acme/api.git")).toBe("acme/api");
   expect(remoteRepo("git@bitbucket.org:acme/api.git")).toBe("acme/api");
+  expect(remoteRepo("https://acme@dev.azure.com/acme/Core%20Team/_git/api")).toBe("acme/Core Team/api");
+  expect(remoteRepo("git@ssh.dev.azure.com:v3/acme/Core%20Team/api")).toBe("acme/Core Team/api");
+  expect(remoteRepo("https://acme.visualstudio.com/Core/_git/api")).toBe("acme/Core/api");
   expect(remoteRepo("not a url")).toBeNull();
   expect(await main(["review", "local", "--depth", "huge", "--diff-file", "/dev/null"])).toBe(0); // empty diff: nothing to review, no call
 });

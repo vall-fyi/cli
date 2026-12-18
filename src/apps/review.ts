@@ -6,7 +6,7 @@ import { api, request } from "../core/http";
 import { die, info, json, log, table } from "../core/out";
 import { readText, run } from "../core/sys";
 
-const HELP = `vall review <owner/name> <pr> | <pull or merge request URL>   review a GitHub/Bitbucket PR or GitLab MR, wait, print findings
+const HELP = `vall review <owner/name> <pr> | <pull or merge request URL>   review a GitHub/Bitbucket/Azure DevOps PR or GitLab MR, wait, print findings
     [--depth quick|standard|deep] [--full] [--ai manual|own:<provider>:<model>] [--gate critical|major|minor|nit]
     [--no-wait] [--timeout seconds]
 vall review audit <owner/name> [--ref branch|tag|sha] [--gate severity] [-o report.md] [--no-wait]
@@ -25,12 +25,16 @@ vall review repos                                      connected repositories
 export const SEVERITIES = ["nit", "minor", "major", "critical"];
 const DONE = new Set(["done", "skipped", "failed", "cancelled"]);
 
-/** "owner/name 42", "owner/name#42", "group/sub/project!42", a GitHub or Bitbucket pull request URL or a GitLab merge request URL → { repo, pr }. */
+/** "owner/name 42", "owner/name#42", "group/sub/project!42", a GitHub, Bitbucket or Azure DevOps pull request URL or a GitLab merge request URL → { repo, pr }. */
 export function prTarget(a?: string, b?: string): { repo: string; pr: number } | null {
   const m = /^(?:https?:\/\/github\.com\/)?([\w.-]+\/[\w.-]+?)(?:\/pull\/|#)(\d+)(?:[/?#].*)?$/i.exec(a ?? "");
   if (m) return { repo: m[1]!, pr: Number(m[2]) };
   const bb = /^https?:\/\/(?:www\.)?bitbucket\.org\/([\w.-]+\/[\w.-]+)\/pull-requests\/(\d+)(?:[/?#].*)?$/i.exec(a ?? "");
   if (bb) return { repo: bb[1]!, pr: Number(bb[2]) };
+  // Azure DevOps: organization/project/repository (names may hold spaces, %20 in links)
+  const az = /^https?:\/\/dev\.azure\.com\/([^/\s]+)\/([^/\s]+)\/_git\/([^/\s?#]+)\/pullrequest\/(\d+)(?:[/?#].*)?$/i.exec(a ?? "")
+    ?? /^https?:\/\/([^./\s]+)\.visualstudio\.com\/(?:DefaultCollection\/)?([^/\s]+)\/_git\/([^/\s?#]+)\/pullrequest\/(\d+)(?:[/?#].*)?$/i.exec(a ?? "");
+  if (az) { try { return { repo: `${decodeURIComponent(az[1]!).toLowerCase()}/${decodeURIComponent(az[2]!)}/${decodeURIComponent(az[3]!)}`, pr: Number(az[4]) }; } catch { return null; } }
   const g = /^https?:\/\/[^/\s]+\/([\w.-]+(?:\/[\w.-]+)+?)\/-\/merge_requests\/(\d+)(?:[/?#].*)?$/i.exec(a ?? "") ?? /^([\w.-]+(?:\/[\w.-]+)+)!(\d+)$/.exec(a ?? "");
   if (g) return { repo: g[1]!, pr: Number(g[2]) };
   if (a && /^[\w.-]+(?:\/[\w.-]+)+$/.test(a) && b && /^[1-9][0-9]*$/.test(b)) return { repo: a, pr: Number(b) };
@@ -38,6 +42,11 @@ export function prTarget(a?: string, b?: string): { repo: string; pr: number } |
 }
 /** A git remote URL (https, ssh, git@) → "owner/name" on GitHub, "group/sub/project" on GitLab or another host, or null. */
 export function remoteRepo(url: string): string | null {
+  // Azure DevOps: https://[user@]dev.azure.com/org/project/_git/repo, git@ssh.dev.azure.com:v3/org/project/repo, org.visualstudio.com
+  const az = /^https:\/\/(?:[^@/]+@)?dev\.azure\.com\/([^/\s]+)\/([^/\s]+)\/_git\/([^/\s]+?)\/?$/i.exec(url.trim())
+    ?? /^(?:[^@/\s]+@)?(?:ssh\.dev\.azure\.com|vs-ssh\.visualstudio\.com):v3\/([^/\s]+)\/([^/\s]+)\/([^/\s]+?)\/?$/i.exec(url.trim())
+    ?? /^https:\/\/(?:[^@/]+@)?([^./\s]+)\.visualstudio\.com\/(?:DefaultCollection\/)?([^/\s]+)\/_git\/([^/\s]+?)\/?$/i.exec(url.trim());
+  if (az) { try { return `${decodeURIComponent(az[1]!).toLowerCase()}/${decodeURIComponent(az[2]!)}/${decodeURIComponent(az[3]!)}`; } catch { return null; } }
   const m = /^(?:https?:\/\/(?:[^@/]+@)?github\.com\/|git@github\.com:|ssh:\/\/git@github\.com\/)([\w.-]+\/[\w.-]+?)(?:\.git)?\/?$/i.exec(url.trim());
   if (m) return m[1]!;
   const g = /^(?:https?:\/\/(?:[^@/]+@)?[^/:\s]+(?::\d+)?\/|[\w.-]+@[^:\s]+:|ssh:\/\/[^/\s]+\/)([\w.-]+(?:\/[\w.-]+)+?)(?:\.git)?\/?$/i.exec(url.trim());
