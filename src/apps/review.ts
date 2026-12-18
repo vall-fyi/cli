@@ -6,7 +6,7 @@ import { api, request } from "../core/http";
 import { die, info, json, log, table } from "../core/out";
 import { readText, run } from "../core/sys";
 
-const HELP = `vall review <owner/name> <pr> | <pull request URL>   review a pull request, wait, print the findings
+const HELP = `vall review <owner/name> <pr> | <pull or merge request URL>   review a GitHub PR or GitLab MR, wait, print findings
     [--depth quick|standard|deep] [--full] [--ai manual|own:<provider>:<model>] [--gate critical|major|minor|nit]
     [--no-wait] [--timeout seconds]
 vall review audit <owner/name> [--ref branch|tag|sha] [--gate severity] [-o report.md] [--no-wait]
@@ -25,17 +25,21 @@ vall review repos                                      connected repositories
 export const SEVERITIES = ["nit", "minor", "major", "critical"];
 const DONE = new Set(["done", "skipped", "failed", "cancelled"]);
 
-/** "owner/name 42", "owner/name#42" or a GitHub pull request URL → { repo, pr }. */
+/** "owner/name 42", "owner/name#42", "group/sub/project!42", a GitHub pull request URL or a GitLab merge request URL → { repo, pr }. */
 export function prTarget(a?: string, b?: string): { repo: string; pr: number } | null {
   const m = /^(?:https?:\/\/github\.com\/)?([\w.-]+\/[\w.-]+?)(?:\/pull\/|#)(\d+)(?:[/?#].*)?$/i.exec(a ?? "");
   if (m) return { repo: m[1]!, pr: Number(m[2]) };
-  if (a && /^[\w.-]+\/[\w.-]+$/.test(a) && b && /^[1-9][0-9]*$/.test(b)) return { repo: a, pr: Number(b) };
+  const g = /^https?:\/\/[^/\s]+\/([\w.-]+(?:\/[\w.-]+)+?)\/-\/merge_requests\/(\d+)(?:[/?#].*)?$/i.exec(a ?? "") ?? /^([\w.-]+(?:\/[\w.-]+)+)!(\d+)$/.exec(a ?? "");
+  if (g) return { repo: g[1]!, pr: Number(g[2]) };
+  if (a && /^[\w.-]+(?:\/[\w.-]+)+$/.test(a) && b && /^[1-9][0-9]*$/.test(b)) return { repo: a, pr: Number(b) };
   return null;
 }
-/** A git remote URL (https, ssh, git@) on GitHub → "owner/name", or null. */
+/** A git remote URL (https, ssh, git@) → "owner/name" on GitHub, "group/sub/project" on GitLab or another host, or null. */
 export function remoteRepo(url: string): string | null {
   const m = /^(?:https?:\/\/(?:[^@/]+@)?github\.com\/|git@github\.com:|ssh:\/\/git@github\.com\/)([\w.-]+\/[\w.-]+?)(?:\.git)?\/?$/i.exec(url.trim());
-  return m ? m[1]! : null;
+  if (m) return m[1]!;
+  const g = /^(?:https?:\/\/(?:[^@/]+@)?[^/:\s]+(?::\d+)?\/|[\w.-]+@[^:\s]+:|ssh:\/\/[^/\s]+\/)([\w.-]+(?:\/[\w.-]+)+?)(?:\.git)?\/?$/i.exec(url.trim());
+  return g ? g[1]!.replace(/\.git$/, "") : null;
 }
 const MAX_UNTRACKED = 200_000;
 /** The working copy's changes as one unified diff: `git diff HEAD` (or `--cached`), plus new untracked text files. */

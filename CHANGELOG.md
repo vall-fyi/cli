@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- `vall review`: GitLab merge requests (`https://gitlab.com/group/sub/project/-/merge_requests/12`, `group/sub/project!12`, `group/sub/project 12`); `vall review local` reads GitLab and other non-GitHub remotes.
 - `vall env run|export|ls -v`: say what values are for (`use=run|export|show`), so Env's environment policies (runtime-only, no file export) apply; no offline cache when Env says `x-vall-env-cache: off` (policy "no local cache", or dynamic values), and an older copy is wiped.
 
 ## 0.4.4 (2026-12-18)
