@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.4.2 (2026-12-18)
+
+- `vall pass add|edit|rm|mkvault|share|role|unshare|vaults|members`: write and admin commands (API key needs `pass:write`).
+- `vall pass`: Argon2id key derivation, group vaults, tamper protection (items bound to id + vault + revision; pinned public keys, confirm or `--yes` on change), the org's password rules for typed and generated passwords. Required for Pass from now on: older CLIs can't read the new item format.
+
 ## 0.4.1 (2026-12-17)
 
 - `vall pass`: Secret Key accounts (2SKD) — from `VALL_PASS_SECRET_KEY`, or asked once and kept in the config dir. Needed to unlock Pass from now on.
