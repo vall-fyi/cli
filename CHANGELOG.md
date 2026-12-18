@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.4.7 (2026-12-18)
 
 - `vall review`: Azure DevOps pull requests (`https://dev.azure.com/org/project/_git/repo/pullrequest/12`, `org.visualstudio.com` links); `vall review local` reads Azure DevOps remotes (https and ssh).
 
