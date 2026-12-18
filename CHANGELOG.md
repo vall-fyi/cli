@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- `vall pass request` and the `pass_request_item` MCP tool show the code to type when the vault or organization requires it; the MCP tool then answers at once with the code instead of waiting.
+
 ## 0.4.7 (2026-12-18)
 
 - `vall review`: Azure DevOps pull requests (`https://dev.azure.com/org/project/_git/repo/pullrequest/12`, `org.visualstudio.com` links); `vall review local` reads Azure DevOps remotes (https and ssh).

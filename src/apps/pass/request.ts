@@ -4,7 +4,8 @@ import { api } from "../../core/http";
 import * as C from "./crypto";
 
 export type AgentAsk = { item?: string; vault?: string; query?: string; field?: string; reason: string; client?: string };
-export type Pending = { id: string; code: string; approveUrl: string; priv: CryptoKey; pub: string };
+/** `codeRequired`: the vault or org wants the approver to type the code, so whoever asks must show it to them. */
+export type Pending = { id: string; code: string; codeRequired: boolean; approveUrl: string; priv: CryptoKey; pub: string };
 const pending = new Map<string, Pending>(); // request id → its one-time key (this process only)
 
 /** Sends the request with a fresh one-time key. */
@@ -12,7 +13,7 @@ export async function ask(a: AgentAsk): Promise<Pending> {
   const kp = await C.newKeyPair();
   const r = await api("pass", "POST", "/agent-requests", { body: { ...a, public_key: kp.publicKey } });
   const code = await C.requestCode(kp.publicKey); // computed here: the approver's page shows the same code unless Pass swapped the key
-  const p = { id: r.id as string, code, approveUrl: String(r.approve_url ?? ""), priv: await C.importPrivateKey(kp.pkcs8), pub: kp.publicKey };
+  const p = { id: r.id as string, code, codeRequired: r.code_required === true, approveUrl: String(r.approve_url ?? ""), priv: await C.importPrivateKey(kp.pkcs8), pub: kp.publicKey };
   pending.set(p.id, p);
   return p;
 }
@@ -35,3 +36,4 @@ export async function wait(id: string, seconds: number): Promise<Outcome> {
   }
 }
 export const known = (id: string) => pending.has(id);
+export const codeToType = (id: string) => { const p = pending.get(id); return p?.codeRequired ? p.code : null; };

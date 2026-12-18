@@ -37,7 +37,7 @@ const srv = Bun.serve({ port: 0, async fetch(req) {
   if (u.pathname === "/pass/api/v1/agent-requests" && req.method === "POST") {
     const b = (await req.json()) as any, id = String(100 + passReqs.size);
     passReqs.set(id, { pk: b.public_key, body: b });
-    return j({ id, status: "pending", code: "x", approve_url: "https://pass/agents" }, 201);
+    return j({ id, status: "pending", code: "x", code_required: b.reason === "typed", approve_url: "https://pass/agents" }, 201);
   }
   const pr = u.pathname.match(/^\/pass\/api\/v1\/agent-requests\/(\d+)$/);
   if (pr && req.method === "GET") {
@@ -310,6 +310,14 @@ test("pass_request_item: the one-time key is made here, the answer opened here; 
   expect(r.isError).toBeUndefined();
   expect([...passReqs.values()].at(-1)!.pk.length).toBeGreaterThan(80); // a real P-256 spki key, made by vall mcp
   expect(calls.some((x) => x.app === "pass")).toBe(false); // not forwarded to Pass's /mcp
+  // "Require typing the code": the code comes back at once (computed here, not Pass's "x"), the answer with get_agent_request
+  const typed = c.textOf(await c.call("pass_request_item", { item: "43", reason: "typed" })), id = [...passReqs.keys()].at(-1)!;
+  expect(typed).toContain(await PC.requestCode([...passReqs.values()].at(-1)!.pk));
+  expect(typed).not.toContain("pw-for-43");
+  expect(c.textOf(await c.call("pass_get_agent_request", { id }))).toContain("pw-for-43");
+  const cli = await vall(["pass", "request", "44", "--reason", "typed"]);
+  expect(cli.err).toContain(`Type this code there to approve:\n\n    ${await PC.requestCode([...passReqs.values()].at(-1)!.pk)}\n`);
+  expect(cli.out.trim()).toBe("pw-for-44"); // the code goes to stderr: stdout stays just the secret
   expect(c.textOf(await c.call("pass_get_agent_request", { id: "nope" }))).toContain("Unknown request");
   await c.close();
 });

@@ -231,7 +231,7 @@ async function request(item: string | undefined, p: ReturnType<typeof parse>) {
   const reason = str(p, "reason"), query = str(p, "query");
   if (!reason || (!item && !query)) throw new UsageError("vall pass request ITEM_ID | --query \"what\" --reason \"why\" [--field password] [--wait 600]");
   const r = await R.ask({ item, query, vault: str(p, "vault"), field: str(p, "field"), reason, client: process.env.VALL_AGENT_NAME || "vall CLI" });
-  info(`Waiting for approval in Pass. Code: ${r.code}\n${r.approveUrl}`);
+  info(r.codeRequired ? `Waiting for approval in Pass. Type this code there to approve:\n\n    ${r.code}\n\n${r.approveUrl}` : `Waiting for approval in Pass. Code: ${r.code}\n${r.approveUrl}`);
   const out = await R.wait(r.id, Math.min(3600, Math.max(10, Number(str(p, "wait") ?? 600) || 600)));
   if (!out.answer) {
     if (out.status === "pending") await api("pass", "DELETE", `/agent-requests/${r.id}`).catch(() => {});

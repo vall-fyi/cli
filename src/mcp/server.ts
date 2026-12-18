@@ -30,12 +30,12 @@ function localTool(app: string, t: Tool): Tool {
   const s = (t.inputSchema ?? {}) as { properties?: Record<string, unknown>; required?: string[] };
   const { public_key: _pk, ...props } = s.properties ?? {};
   return { ...t, description: "Ask for one Pass item (a password, username, 2FA code…). A person approves in Pass; the secret is sealed to a key made by vall mcp and opened here. " +
-      "Give item (id) or query, and a reason. Waits up to 2 minutes; then call get_agent_request with the id.",
+      "Give item (id) or query, and a reason. Waits up to 2 minutes; then call get_agent_request with the id. If it answers at once with a code, show that code to the person (they type it to approve), then call get_agent_request.",
     inputSchema: { ...s, properties: props, required: (s.required ?? []).filter((x) => x !== "public_key") } };
 }
 const answerText = (o: PassAgent.Outcome) => o.answer
   ? `${o.answer.name}${o.answer.url ? ` (${o.answer.url})` : ""}, ${o.answer.field}:\n${typeof o.answer.value === "string" ? o.answer.value : JSON.stringify(o.answer.value, null, 2)}`
-  : o.status === "pending" ? `Still waiting for approval. Call pass_get_agent_request {"id": "${o.id}"} to keep waiting.`
+  : o.status === "pending" ? `Still waiting for approval.${PassAgent.codeToType(o.id) ? ` Code to type in Pass: ${PassAgent.codeToType(o.id)}.` : ""} Call pass_get_agent_request {"id": "${o.id}"} to keep waiting.`
   : o.status === "delivered" ? "Already delivered: an answer is handed out once. Ask again." : `Request ${o.status}.`;
 async function passAgent(name: string, a: any) {
   if (name === "get_agent_request") {
@@ -43,6 +43,8 @@ async function passAgent(name: string, a: any) {
     return text(answerText(await PassAgent.wait(String(a.id), PASS_WAIT_S)));
   }
   const r = await PassAgent.ask({ item: a?.item, vault: a?.vault, query: a?.query, field: a?.field, reason: String(a?.reason ?? ""), client: a?.client ?? "vall mcp" });
+  // The approver must type the code: answer now, or they would wait for a code the agent can't show while this call is running.
+  if (r.codeRequired) return text(`Approval needs a code. Show it to the person now:\n\n    ${r.code}\n\nThey type it in Pass to approve: ${r.approveUrl}\nThen call pass_get_agent_request {"id": "${r.id}"} to wait for the answer.`);
   const o = await PassAgent.wait(r.id, PASS_WAIT_S);
   return text(o.status === "pending" ? `Waiting for a person to approve in Pass (code ${r.code}): ${r.approveUrl}\n${answerText(o)}` : answerText(o), !o.answer && o.status !== "pending");
 }
