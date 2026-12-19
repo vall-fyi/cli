@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- `vall files ls --folder <id>` lists only that folder's own files, `--folder root` only top-level ones (an empty or malformed `--folder` is refused instead of listing every file); `--all` follows every page (before: the first 100 only, silently). The `files_list_files` MCP tool takes `folder` too (from Files).
+
 ## 0.4.9 (2026-12-19)
 
 - `vall tasks show` without `--json` failed on every task ("not iterable"); it prints the checklist items again.

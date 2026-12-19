@@ -3,13 +3,15 @@
 import { resolve, basename } from "node:path";
 import { statSync } from "node:fs";
 import { parse, has, str } from "../core/args";
-import { api, errorText, request } from "../core/http";
+import { all, api, errorText, request } from "../core/http";
 import { readJson, writeJson } from "../core/config";
 import { die, info, isTTY, json, log, table } from "../core/out";
 
 const HELP = `vall files upload <file>… [--expires 7d] [--max N] [--folder id] [--name n] [--link]
                                          big files go up in parts; run it again to resume. --link: one link for all of them
-vall files ls [-q text] [--bin]          your files in Files
+vall files ls [-q text] [--bin] [--folder id|root] [--all]
+                                         your files in Files, newest first (100; --all: every page);
+                                         --folder: only that folder's own files (root: top level)
 vall files get <id> [-o file]            download (doesn't count toward its limits)
 vall files rm <id> [--forever]           to the bin (or delete for good)
 vall files share <id>… [--expires 7d] [--max N] [--password p] [--to a@x.com,b@y.com] [--name n]
@@ -137,8 +139,18 @@ export async function uploadFile(path: string, o: { expires?: string; max?: stri
   return r;
 }
 
+/** vall files ls. folder: an id or "root"; "" (an empty --folder) is refused, never "every file". One page of 100 unless all;
+ *  a cut-off list says so on stderr. */
+export async function listFiles(o: { q?: string; bin?: boolean; folder?: string; all?: boolean }) {
+  if (o.folder !== undefined && !/^(root|[1-9][0-9]{0,18})$/.test(o.folder)) throw new Error("--folder takes a folder id or root.");
+  const query = { q: o.q, status: o.bin ? "bin" : undefined, folder: o.folder };
+  if (o.all) return all("files", "/api/files", query, 100_000);
+  const r = await api("files", "GET", "/api/files", { query: { ...query, limit: 100 } });
+  if (r.nextCursor) info("More files: --all lists every page.");
+  return r.data as any[];
+}
 export async function files(argv: string[]) {
-  const p = parse(argv, { bool: ["link", "bin", "forever"], alias: { o: "out", q: "query", e: "expires" } });
+  const p = parse(argv, { bool: ["link", "bin", "forever", "all"], alias: { o: "out", q: "query", e: "expires" } });
   const [cmd, ...args] = p._;
   if (has(p, "help") || !cmd) return log(HELP);
   if (cmd === "upload" || cmd === "up") {
@@ -159,9 +171,11 @@ export async function files(argv: string[]) {
     return;
   }
   if (cmd === "ls" || cmd === "list") {
-    const r = await api("files", "GET", "/api/files", { query: { q: str(p, "query"), status: has(p, "bin") ? "bin" : undefined, limit: 100 } });
-    if (has(p, "json")) return json(r.data);
-    return table(r.data.map((f: any) => [f.id, f.name, fmt(f.size), f.maxDownloads ? `${f.downloads}/${f.maxDownloads}` : String(f.downloads), f.expiresAt ? f.expiresAt.slice(0, 16).replace("T", " ") : "never"]),
+    let rows: any[];
+    try { rows = await listFiles({ q: str(p, "query"), bin: has(p, "bin"), folder: has(p, "folder") ? str(p, "folder") ?? "" : undefined, all: has(p, "all") }); }
+    catch (e) { return die((e as Error).message, 2); }
+    if (has(p, "json")) return json(rows);
+    return table(rows.map((f: any) => [f.id, f.name, fmt(f.size), f.maxDownloads ? `${f.downloads}/${f.maxDownloads}` : String(f.downloads), f.expiresAt ? f.expiresAt.slice(0, 16).replace("T", " ") : "never"]),
       ["ID", "NAME", "SIZE", "DOWNLOADS", "EXPIRES"]);
   }
   if (cmd === "get" || cmd === "download") {

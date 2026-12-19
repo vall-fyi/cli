@@ -4,10 +4,11 @@ import { afterAll, beforeEach, expect, test } from "bun:test";
 import { mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { missing, partsOf, uploadFile } from "../src/apps/files";
+import { listFiles, missing, partsOf, uploadFile } from "../src/apps/files";
 import { readJson } from "../src/core/config";
 
 const dir = mkdtempSync(join(tmpdir(), "vall-files-"));
+let lists: URLSearchParams[] = [];
 let direct = true, failPart = 0, puts: number[] = [], spool: Record<number, number> = {}, completed = 0, auth = "";
 const json = (x: unknown, status = 200) => Response.json(x, { status });
 const srv = Bun.serve({
@@ -16,6 +17,7 @@ const srv = Bun.serve({
     const u = new URL(req.url), p = u.pathname;
     if (p.startsWith("/api/")) auth = req.headers.get("authorization") ?? "";
     const n = Number(p.split("/").pop());
+    if (p === "/api/files" && req.method === "GET") { lists.push(u.searchParams); return json(u.searchParams.get("cursor") ? { data: [{ id: "4" }], nextCursor: null } : { data: [{ id: "5" }], nextCursor: "4" }); }
     if (p === "/api/files" && req.method === "POST") { const fd = await req.formData(); return json({ id: "1", name: (fd.get("file") as File).name, max: fd.get("max_downloads"), downloadUrl: "d", curl: "c" }, 201); }
     if (p === "/api/direct") return direct ? json({ id: "77", partSize: 10, parts: partsOf(25, 10).map((n) => ({ n, url: `${u.origin}/put/${n}` })) }, 201) : json({ error: "no direct" }, 501);
     if (p === "/api/direct/77/parts") { const b = await req.json() as { parts: number[] }; return json({ parts: b.parts.map((n) => ({ n, url: `${u.origin}/put/${n}` })) }); }
@@ -70,4 +72,16 @@ test("no direct upload (501): parts through Files; resume asks the server what a
   expect(await uploadFile(file, { small: 10, chunk: 10 })).toMatchObject({ id: "2" });
   expect(puts).toEqual([3]);
   expect(completed).toBe(1);
+});
+
+test("ls --folder: sends folder, refuses an empty one, --all follows the cursor", async () => {
+  lists = [];
+  expect((await listFiles({ folder: "123" })).map((f) => f.id)).toEqual(["5"]);
+  expect(lists[0]!.get("folder")).toBe("123");
+  expect((await listFiles({ folder: "root", all: true })).map((f) => f.id)).toEqual(["5", "4"]);
+  expect(lists.slice(1).map((q) => [q.get("folder"), q.get("cursor")])).toEqual([["root", null], ["root", "4"]]);
+  for (const bad of ["", "undefined", "../x"]) await expect(listFiles({ folder: bad })).rejects.toThrow("--folder takes a folder id or root.");
+  expect(lists.length).toBe(3);
+  await listFiles({});
+  expect(lists[3]!.has("folder")).toBe(false);
 });
