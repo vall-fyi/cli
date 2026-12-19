@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.4.9 (2026-12-19)
 
 - `vall tasks show` without `--json` failed on every task ("not iterable"); it prints the checklist items again.
 - `vall tasks list --done` lists done tasks (the flag was ignored); several `--label` flags are all sent.
