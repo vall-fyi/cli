@@ -120,6 +120,8 @@ try {
   ok((await vall(["tasks", "comment", `${KEY}-1`, "from", "the", "CLI"])).code === 0, "tasks comment");
   ok((await vall(["tasks", "assign", `${KEY}-1`, "me"])).code === 0, "tasks assign me");
   ok((await vall(["tasks", "my"])).out.includes(`${KEY}-1`), "tasks my lists it");
+  const showTxt = await vall(["tasks", "show", `${KEY}-1`]); // the text form threw "not iterable" (75d)
+  ok(showTxt.code === 0 && showTxt.out.includes(`${KEY}-1`) && showTxt.out.includes("from the CLI"), `tasks show (text) → ${showTxt.code}`);
   const show = jsonOf((await vall(["tasks", "show", `${KEY}-1`, "--json"])).out);
   ok(show?.comments?.length === 1 || (Array.isArray(show?.comments) && show.comments.some((c: any) => /from the CLI/.test(c.body))) || show?.comments === 1, "tasks show has the comment");
   const done = await vall(["tasks", "done", `${KEY}-1`]);

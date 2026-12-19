@@ -18,6 +18,21 @@ const who = (a: any) => (a ? a.name ?? a.id : "");
 const row = (t: any) => [t.key, t.status, t.priority === "none" ? "" : t.priority, who(t.assignee), t.dueOn ?? "", t.title];
 const HEAD = ["TASK", "STATUS", "PRIORITY", "ASSIGNEE", "DUE", "TITLE"];
 
+/** `vall tasks show` as text: header, description, checklist items, comments (the API's checklist is a {done, total} summary;
+ *  the items are checklistItems; looping over the summary threw "not iterable" for every task). */
+export function showText(t: any): string {
+  const out = [`${t.key}  ${t.title}\n${t.status}${t.priority !== "none" ? ` · ${t.priority}` : ""}${t.assignee ? ` · ${who(t.assignee)}` : ""}${t.dueOn ? ` · due ${t.dueOn}` : ""}${t.labels?.length ? ` · ${t.labels.map((l: any) => l.name).join(", ")}` : ""}\n${t.url ?? ""}`];
+  if (t.description) out.push(`\n${t.description}`);
+  for (const c of t.checklistItems ?? []) out.push(`${c.done ? "[x]" : "[ ]"} ${c.text}`);
+  for (const c of Array.isArray(t.comments) ? t.comments : []) out.push(`\n— ${c.author?.name ?? who(c.author)} ${String(c.createdAt ?? "").slice(0, 16).replace("T", " ")}\n${c.body}`);
+  return out.join("\n");
+}
+/** `vall tasks list` flags → GET /tasks query. --done means done tasks only (the API's done=done; "true" was ignored). */
+export function listQuery(p: ReturnType<typeof parse>) {
+  return { project: str(p, "project"), status: str(p, "status"), assignee: str(p, "assignee"), label: p.multi.label?.join(","), q: str(p, "q"),
+    priority: str(p, "priority"), done: has(p, "done") ? "done" : undefined, limit: str(p, "limit") ?? 50 };
+}
+
 export async function tasks(argv: string[]) {
   const p = parse(argv, { bool: ["done"], multi: ["label"], alias: { p: "project", n: "limit" } });
   const [cmd, a, ...more] = p._;
@@ -30,8 +45,7 @@ export async function tasks(argv: string[]) {
       return out(r.data, () => table(r.data.map((x: any) => [x.key, x.name, x.tasks ?? "", x.template ?? ""]), ["KEY", "NAME", "TASKS", "KIND"]));
     }
     case "list": case "ls": {
-      const r = await api("tasks", "GET", "/tasks", { query: { project: str(p, "project"), status: str(p, "status"), assignee: str(p, "assignee"),
-        label: p.multi.label?.[0], q: str(p, "q"), priority: str(p, "priority"), done: has(p, "done") ? "true" : undefined, limit: str(p, "limit") ?? 50 } });
+      const r = await api("tasks", "GET", "/tasks", { query: listQuery(p) });
       return out(r.data, () => r.data.length ? table(r.data.map(row), HEAD) : log("No tasks."));
     }
     case "my": {
@@ -41,12 +55,7 @@ export async function tasks(argv: string[]) {
     case "show": {
       if (!a) return die("vall tasks show <KEY-N>", 2);
       const t = await api("tasks", "GET", `/tasks/${enc(a)}`);
-      return out(t, () => {
-        log(`${t.key}  ${t.title}\n${t.status}${t.priority !== "none" ? ` · ${t.priority}` : ""}${t.assignee ? ` · ${who(t.assignee)}` : ""}${t.dueOn ? ` · due ${t.dueOn}` : ""}${t.labels?.length ? ` · ${t.labels.map((l: any) => l.name).join(", ")}` : ""}\n${t.url ?? ""}`);
-        if (t.description) log(`\n${t.description}`);
-        for (const c of t.checklist ?? []) if (typeof c === "object") log(`${c.done ? "[x]" : "[ ]"} ${c.text ?? c.title}`);
-        for (const c of Array.isArray(t.comments) ? t.comments : []) log(`\n— ${c.author?.name ?? who(c.author)} ${String(c.createdAt ?? "").slice(0, 16).replace("T", " ")}\n${c.body}`);
-      });
+      return out(t, () => log(showText(t)));
     }
     case "add": case "create": {
       const title = [a, ...more].filter(Boolean).join(" ");

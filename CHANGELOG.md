@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+
+- `vall tasks show` without `--json` failed on every task ("not iterable"); it prints the checklist items again.
+- `vall tasks list --done` lists done tasks (the flag was ignored); several `--label` flags are all sent.
+
 ## 0.4.8 (2026-12-18)
 
 - `vall pass request` and the `pass_request_item` MCP tool show the code to type when the vault or organization requires it; the MCP tool then answers at once with the code instead of waiting.
