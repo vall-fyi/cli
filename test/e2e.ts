@@ -10,6 +10,7 @@ import { spawn, type Subprocess } from "bun";
 import { chmodSync, cpSync, existsSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+if (Bun.spawnSync(["bun", "run", "typecheck"], { cwd: `${import.meta.dir}/..`, stdout: "inherit", stderr: "inherit" }).exitCode) throw new Error("bun run typecheck failed: fix the type errors (src and test) first");
 
 const ROOT = join(import.meta.dir, "..");
 const PLATFORM = process.env.VALL_PLATFORM_DIR ?? `${process.env.HOME}/Projects/vall-platform`;
