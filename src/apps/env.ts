@@ -147,6 +147,8 @@ export async function env(argv: string[], prog = "vall env") {
     case "set": {
       if (!args.length) return die(`${prog} set KEY=VALUE … | ${prog} set KEY (prompt or stdin) | ${prog} set --generate N KEY`, 2);
       const gen = Number(str(p, "generate") ?? 0);
+      // "--generate 32x" was NaN, i.e. no --generate: the value came from stdin, an empty one in CI
+      if (!Number.isInteger(gen) || gen < 0) return die("--generate takes a length, like 32.", 2);
       const bare = args.filter((a) => !a.includes("="));
       if (!gen && bare.length && args.length > 1) return die(`${bare[0]}: expected KEY=VALUE (a bare KEY reads its value from a prompt or stdin, one at a time)`, 2);
       for (const a of args) {

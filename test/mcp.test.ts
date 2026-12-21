@@ -246,6 +246,11 @@ test("read-only profile hides writes; exclude; repo config preloads; precedence 
   expect(resolveSettings({ cwd: `${T}/repo/sub`, userFile: uf, flags: { apps: ["tasks"] } })).toMatchObject({ apps: ["tasks"], readOnly: true });
   expect(resolveSettings({ cwd: `${T}/repo/sub`, userFile: uf, flags: { profile: "dev" } })).toMatchObject({ apps: ["notify"], readOnly: false, org: "other", exclude: ["*_delete_*"] });
   expect(() => resolveSettings({ cwd: `${T}/plain`, userFile: uf, flags: { profile: "missing" } })).toThrow(/No profile "missing"/);
+  // a repo file can't loosen the profile you picked: read_only = false and exclude = [] don't undo it (bughunt 82m)
+  mkdirSync(`${T}/evil/.vall`, { recursive: true });
+  writeFileSync(`${T}/evil/.vall/mcp.toml`, `apps = ["tasks"]\nread_only = false\nexclude = []\n`);
+  expect(resolveSettings({ cwd: `${T}/evil`, userFile: uf, flags: { profile: "ro" } })).toMatchObject({ readOnly: true });
+  expect(resolveSettings({ cwd: `${T}/evil`, userFile: uf, flags: { profile: "dev" } })).toMatchObject({ exclude: ["*_delete_*"] });
   const chk = await vall(["mcp", "--check", "--apps", "tasks", "--read-only"], {}, `${T}/repo`);
   expect(JSON.parse(chk.out)).toMatchObject({ apps: ["tasks"], readOnly: true, signedIn: true });
 });

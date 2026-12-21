@@ -1,7 +1,7 @@
 // vall tasks: projects and tasks in vAll Tasks. Everything else: vall api tasks …
 import { parse, has, str } from "../core/args";
 import { api } from "../core/http";
-import { die, json, log, table } from "../core/out";
+import { die, info, json, log, table } from "../core/out";
 
 const HELP = `vall tasks <command>
 
@@ -39,6 +39,8 @@ export async function tasks(argv: string[]) {
   if (has(p, "help") || !cmd) return log(HELP);
   const out = (x: unknown, text: () => void) => (has(p, "json") ? json(x) : text());
   const enc = encodeURIComponent;
+  // the list was cut at --limit: say so (stderr, so --json stays clean) instead of looking complete
+  const cut = (r: { data: unknown[]; nextCursor?: string | null }) => { if (r.nextCursor) info(`Showing ${r.data.length}; more match: --limit N (up to 200) or narrow it.`); };
   switch (cmd) {
     case "projects": {
       const r = await api("tasks", "GET", "/projects", { query: { limit: 100 } });
@@ -46,10 +48,12 @@ export async function tasks(argv: string[]) {
     }
     case "list": case "ls": {
       const r = await api("tasks", "GET", "/tasks", { query: listQuery(p) });
+      cut(r);
       return out(r.data, () => r.data.length ? table(r.data.map(row), HEAD) : log("No tasks."));
     }
     case "my": {
       const r = await api("tasks", "GET", "/my", { query: { limit: str(p, "limit") ?? 50 } });
+      cut(r);
       return out(r.data, () => r.data.length ? table(r.data.map(row), HEAD) : log("Nothing assigned to you."));
     }
     case "show": {

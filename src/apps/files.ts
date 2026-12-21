@@ -12,7 +12,7 @@ const HELP = `vall files upload <file>… [--expires 7d] [--max N] [--folder id]
 vall files ls [-q text] [--bin] [--folder id|root] [--all]
                                          your files in Files, newest first (100; --all: every page);
                                          --folder: only that folder's own files (root: top level)
-vall files get <id> [-o file]            download (doesn't count toward its limits)
+vall files get <id> [-o file|-]          download (doesn't count toward its limits); -o - writes it to stdout
 vall files rm <id> [--forever]           to the bin (or delete for good)
 vall files share <id>… [--expires 7d] [--max N] [--password p] [--to a@x.com,b@y.com] [--name n]
                                          a link; --to: only these people (they get it by email, open it with a code)
@@ -59,7 +59,10 @@ async function putPart(url: string, blob: Blob) {
  *  arrived is remembered, so running the same command again sends only what's missing. */
 export async function uploadFile(path: string, o: { expires?: string; max?: string; folder?: string; name?: string; small?: number; chunk?: number } = {}) {
   const SMALL_ = o.small ?? SMALL, CHUNK_ = o.chunk ?? CHUNK;
-  const abs = resolve(path), st = statSync(abs), size = st.size, name = o.name ?? basename(abs);
+  const abs = resolve(path), st = statSync(abs, { throwIfNoEntry: false }), name = o.name ?? basename(abs);
+  if (!st) throw new Error(`${path}: no such file.`);
+  if (!st.isFile()) throw new Error(`${path} isn't a file${st.isDirectory() ? " (a folder: upload the files in it, e.g. vall files upload dir/*)" : ""}.`);
+  const size = st.size;
   const opts = { ...(o.expires ? { expires: o.expires } : {}), ...(o.max ? { max_downloads: o.max } : {}), ...(o.folder ? { folder: o.folder } : {}) };
   if (size <= SMALL_) {
     const fd = new FormData();
@@ -184,6 +187,7 @@ export async function files(argv: string[]) {
     const r = await request("files", "GET", `/api/files/${id}/download`, { headers: { accept: "application/octet-stream" } });
     if (!r.ok) return die(await errorText("files", r));
     const out = str(p, "out") ?? basename(meta.name);
+    if (out === "-") return void await Bun.write(Bun.stdout, r); // -o -: the bytes to stdout, nothing else (pipes)
     await Bun.write(out, r);
     return log(`${out}  (${fmt(meta.size)})`);
   }

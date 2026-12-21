@@ -18,7 +18,7 @@ import { pilot } from "./apps/pilot";
 import { review } from "./apps/review";
 import { shots } from "./apps/shots";
 import { tasks } from "./apps/tasks";
-import { takeOidcFlag, UsageError } from "./core/args";
+import { crashed, takeOidcFlag, takeOrgFlag, UsageError } from "./core/args";
 import { CliError, info, log } from "./core/out";
 import { VERSION } from "./version";
 
@@ -66,15 +66,12 @@ const COMMANDS: Record<string, (argv: string[]) => Promise<unknown>> = {
 };
 
 export async function main(argv: string[]) {
-  // --org works anywhere on the line, for every command
-  const i = argv.findIndex((a) => a === "--org" || a.startsWith("--org="));
-  if (i >= 0 && argv[0] !== "login") {
-    const v = argv[i]!.includes("=") ? argv[i]!.split("=")[1] : argv[i + 1];
-    if (!v) { info("--org needs a handle"); return 2; }
-    process.env.VALL_ORG = v;
-    argv = [...argv.slice(0, i), ...argv.slice(i + (argv[i]!.includes("=") ? 1 : 2))];
+  // --org works anywhere on the line (before "--"), for every command
+  if (argv[0] !== "login") {
+    const a = takeOrgFlag(argv);
+    if (!a) { info("vall: --org needs a handle"); return 2; }
+    argv = takeOidcFlag(a);
   }
-  if (argv[0] !== "login") argv = takeOidcFlag(argv);
   const [cmd, ...rest] = argv;
   if (!cmd || cmd === "-h" || cmd === "--help") { log(HELP); return 0; }
   if (cmd === "-v" || cmd === "--version") { log(VERSION); return 0; }
@@ -86,7 +83,7 @@ export async function main(argv: string[]) {
   } catch (e) {
     if (e instanceof CliError) { info(`vall: ${e.message}`); return e.code; }
     if (e instanceof UsageError) { info(`vall: ${e.message}`); return 2; }
-    throw e;
+    return crashed("vall", e);
   }
 }
 

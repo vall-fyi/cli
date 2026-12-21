@@ -4,6 +4,20 @@
 
 - `vall files ls --folder <id>` lists only that folder's own files, `--folder root` only top-level ones (an empty or malformed `--folder` is refused instead of listing every file); `--all` follows every page (before: the first 100 only, silently). The `files_list_files` MCP tool takes `folder` too (from Files).
 
+- `--org` after `--` belongs to the command being run: `vall env run -- deploy --org acme` and `vall cron exec job -- … --org x` passed the command nothing (vall took it as its own org). Same in `vall-env`. `--org --json` (no handle) is refused.
+- An unexpected error (a file that isn't there in `links import`, `api -d @file`, `links receipt verify`, bad JSON in `flags eval --context`…) prints one `vall: …` line and exits 1; it printed a stack trace with source lines. `VALL_DEBUG=1` shows the stack.
+- `vall api <app> -X DELETE /path` sends DELETE (with the path first, `-X` was ignored: GET, or POST with `-d`). `-X` is in `vall api --help`; `-o` exits 4 on 401/403 like the rest.
+- `-o -` writes the download to stdout and nothing else in `vall files get`, `vall shots` and `vall api` (it made a file named `-`).
+- `vall files upload <folder>` says it's a folder (it said "Can't reach https://files.vall.fyi: EISDIR"); a missing file says "no such file".
+- `vall links list --limit abc` is a usage error (it fetched nothing and printed "No links.").
+- `vall tasks list`, `vall tasks my` and `vall notify list` say on stderr when more match than `--limit` (they looked complete).
+- `vall mcp`: a last message without a trailing newline is answered (it was dropped at end of input); `initialize` with an unknown protocol version gets 2025-06-18 instead of an echo.
+- `vall review --timeout 30s` (not a number) is a usage error; it never timed out, so a CI job waited forever. A timeout exits 3 (now in the help and README).
+- `vall env set --generate 32x KEY` is a usage error; it ignored `--generate` and read the value from stdin (an empty secret in CI).
+- `vall hooks listen --forward localhost:3000/webhooks` (or `:3000`) forwards to `http://localhost:3000/webhooks`; without a scheme it never reached the local server. A non-http(s) target is refused.
+- `vall mcp`: a repo's `.vall/mcp.toml` can't loosen the profile you chose: `read_only = false` turned off the profile's `read_only`, `exclude = []` dropped its excludes. `read_only` and `exclude` now add up across flags, repo file and profile.
+- `vall login` names the real place of the session file (it always said `~/.config/vall`, also with `VALL_CONFIG_DIR` or on Windows); `vall org use` says when `VALL_ORG` still overrides it in this shell.
+
 ## 0.4.9 (2026-12-19)
 
 - `vall tasks show` without `--json` failed on every task ("not iterable"); it prints the checklist items again.

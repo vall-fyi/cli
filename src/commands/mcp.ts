@@ -31,7 +31,8 @@ Profiles, in ${userFile()}:
   read_only = true          # only tools that read (readOnlyHint)
   exclude = ["*_delete_*"]  # rarely needed
 Per repo, .vall/mcp.toml (nearest one up from the current directory): apps, org, read_only, exclude, profile.
-Precedence: flags > .vall/mcp.toml > profile > explore. Explore tools stay available either way.`;
+Precedence: flags > .vall/mcp.toml > profile > explore; read_only and exclude add up (a repo file can't loosen them).
+Explore tools stay available either way.`;
 
 export async function mcp(argv: string[]) {
   const p = parse(argv, { bool: ["read-only", "check"] });

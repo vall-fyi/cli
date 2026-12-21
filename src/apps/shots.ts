@@ -6,9 +6,9 @@ import { die, log, table } from "../core/out";
 const FLAGS: Record<string, string> = { format: "format", device: "device", width: "width", height: "height", selector: "selector", "wait-for": "waitFor",
   hide: "hide", delay: "delay", paper: "paper", margin: "margin", cache: "cache" };
 const SWITCHES: Record<string, string> = { full: "fullPage", dark: "dark", landscape: "landscape", "block-ads": "blockAds", "block-cookies": "blockCookieBanners", scroll: "scrollLazy" };
-const HELP = `vall shots <url> [-o file] [--format png|jpeg|webp|pdf] [--device desktop|laptop|hd|iphone-15|pixel-8|ipad-pro-11]
-           [--width px] [--height px] [--full] [--dark] [--selector css] [--wait-for css|ms] [--hide css] [--delay ms]
-           [--block-ads] [--block-cookies] [--scroll] [--paper A4|Letter] [--landscape] [--margin mm] [--cache seconds]
+const HELP = `vall shots <url> [-o file|-] [--format png|jpeg|webp|pdf] [--device desktop|laptop|hd|iphone-15|pixel-8|ipad-pro-11]
+             [--width px] [--height px] [--full] [--dark] [--selector css] [--wait-for css|ms] [--hide css] [--delay ms]
+             [--block-ads] [--block-cookies] [--scroll] [--paper A4|Letter] [--landscape] [--margin mm] [--cache seconds]
 vall shots list                       recent captures`;
 
 export async function shots(argv: string[]) {
@@ -30,6 +30,7 @@ export async function shots(argv: string[]) {
   if (!r.ok) return die(await errorText("shots", r));
   const ext = ({ "image/png": "png", "image/jpeg": "jpg", "image/webp": "webp", "application/pdf": "pdf" } as Record<string, string>)[r.headers.get("content-type") ?? ""] ?? "bin";
   const out = str(p, "out") ?? `${new URL(first.includes("://") ? first : `https://${first}`).hostname}.${ext}`;
+  if (out === "-") return void await Bun.write(Bun.stdout, await r.arrayBuffer()); // -o -: the image to stdout, nothing else
   await Bun.write(out, await r.arrayBuffer());
   log(`${out}  (${r.headers.get("x-capture-id")}${r.headers.get("x-cache") === "HIT" ? ", from cache" : ""})`);
 }

@@ -1,7 +1,8 @@
 // vall login | logout | whoami | org list | org use <org> | apps
 import { parse, has, str } from "../core/args";
 import * as A from "../core/auth";
-import { readConfig, writeConfig, writeJson } from "../core/config";
+import { join } from "node:path";
+import { configDir, readConfig, writeConfig, writeJson } from "../core/config";
 import { die, info, json, log, table } from "../core/out";
 
 export async function login(argv: string[]) {
@@ -14,7 +15,7 @@ export async function login(argv: string[]) {
   }
   if (A.envKey()) info("Note: VALL_API_KEY is set; commands keep using it until you unset it.");
   const r = await A.login({ browser: !has(p, "no-browser"), org: str(p, "org"), print: info });
-  info(`Signed in as ${r.user.email}. Org: ${readConfig().org ?? r.org.handle}${r.store === "file" ? " (session saved in ~/.config/vall/credentials.json, no keychain here)" : ""}.`);
+  info(`Signed in as ${r.user.email}. Org: ${readConfig().org ?? r.org.handle}${r.store === "file" ? ` (session saved in ${join(configDir(), "credentials.json")}, no keychain here)` : ""}.`);
 }
 export async function logout() {
   info((await A.logout()) ? "Signed out." : "Wasn't signed in.");
@@ -51,7 +52,10 @@ export async function org(argv: string[]) {
     if (!o) return die(`You're not in "${target}". Yours: ${m.orgs.map((x) => x.handle).join(", ")}`);
     writeConfig({ org: o.handle });
     writeJson("tokens.json", {});
-    return info(`Now using ${o.name} (${o.handle}).`);
+    info(`Now using ${o.name} (${o.handle}).`);
+    // VALL_ORG (or --org) beats the saved default: say so instead of claiming the switch took effect here
+    if (process.env.VALL_ORG && process.env.VALL_ORG !== o.handle) info(`VALL_ORG=${process.env.VALL_ORG} is set, so commands in this shell still use ${process.env.VALL_ORG}.`);
+    return;
   }
   const cur = A.orgWanted();
   if (has(p, "json")) return json(m.orgs);

@@ -3,7 +3,7 @@
 // VALL_NOTIFY_API_KEY (a Send-only key from Notify → Settings → API keys), or a signed-in `vall login`.
 import { parse, has, str, type Parsed } from "../core/args";
 import { api } from "../core/http";
-import { die, json, log, table } from "../core/out";
+import { die, info, json, log, table } from "../core/out";
 
 const HELP = `vall notify <command>
 
@@ -72,6 +72,7 @@ export async function notify(argv: string[]) {
     case "get": return show(await api("notify", "GET", `/notifications/${encodeURIComponent(a1 ?? die("vall notify get <id>", 2))}`));
     case "list": {
       const r = await api("notify", "GET", "/notifications", { query: { q: str(p, "query"), state: str(p, "state"), severity: str(p, "severity"), source: str(p, "source"), limit: str(p, "limit") ?? 20 } });
+      if (r.nextCursor) info(`Showing ${r.data.length}; more match: --limit N (up to 200) or narrow it.`);
       return out(r.data, () => r.data.length ? table(r.data.map((n: any) => [n.id, n.title.length > 50 ? `${n.title.slice(0, 49)}…` : n.title, n.severity, n.source, dlv(n)]), ["ID", "TITLE", "SEVERITY", "SOURCE", "DELIVERY"]) : log("No notifications."));
     }
     case "destinations": {

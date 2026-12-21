@@ -1,4 +1,5 @@
-// What `vall mcp` starts with. Precedence, per setting: flags > repo config > user profile > explore default.
+// What `vall mcp` starts with. Precedence, per setting: flags > repo config > user profile > explore default; read_only and
+// exclude add up instead (any of them can turn read_only on or exclude a tool, none can undo another's).
 //   user:  <config dir>/mcp.toml (~/.config/vall/mcp.toml)   [profiles.<name>] apps = [...], read_only = true, exclude = [...], org = "…"
 //   repo:  .vall/mcp.toml, the nearest one walking up from the cwd: apps, org, read_only, exclude, profile = "<name>"
 //   flags: --profile <name>, --org <handle> (global), --apps a,b, --read-only
@@ -55,7 +56,10 @@ export function resolveSettings(o: { flags?: Settings; cwd?: string; userFile?: 
   const prof = name ? profiles[name]! : {};
   const pick = <K extends keyof Settings>(k: K) => flags[k] ?? repo[k] ?? prof[k];
   const sources = [flags.profile || flags.apps || flags.read_only ? "flags" : "", repoFile ? repoFile : "", name ? `profile ${name}` : ""].filter(Boolean);
-  return { apps: [...new Set(pick("apps") ?? [])], org: pick("org"), readOnly: pick("read_only") ?? false, exclude: pick("exclude") ?? [],
+  // read_only and exclude only add up: a cloned repo's .vall/mcp.toml can't turn off the read_only or drop the excludes of the
+  // profile you chose (read_only = false / exclude = [] in it overrode them)
+  return { apps: [...new Set(pick("apps") ?? [])], org: pick("org"), readOnly: !!(flags.read_only || repo.read_only || prof.read_only),
+    exclude: [...new Set([...(flags.exclude ?? []), ...(repo.exclude ?? []), ...(prof.exclude ?? [])])],
     profile: name, repoFile, sources };
 }
 

@@ -9,9 +9,10 @@ const HELP = `vall api <app>                         the app's API operations (f
 vall api <app> <METHOD> <path> [options]  call one
 
   -d, --data <json|@file|->    request body (JSON; @file reads a file, - reads stdin)
+  -X, --method <METHOD>        the method, with the path given first (vall api tasks -X DELETE /tasks/WEB-1)
   -q, --query k=v              query parameter (repeatable)
   -H, --header 'k: v'          extra header (repeatable)
-  -o, --output <file>          save the response body to a file
+  -o, --output <file>          save the response body to a file (- for stdout, nothing else printed)
   --raw                        print the body as it came (no JSON pretty-printing)
   -i, --include                print the status line and headers first
 
@@ -27,7 +28,8 @@ export async function apiCmd(argv: string[]) {
   if (!/^[a-z][a-z0-9-]*$/.test(app)) return die(`"${app}" isn't an app id (vall apps lists them).`, 2);
   if (!m1) return listOps(app, has(p, "json"));
   let method = (str(p, "method") ?? m1).toUpperCase(), path = p1;
-  if (!path && m1.startsWith("/")) { path = m1; method = str(p, "data") ? "POST" : "GET"; }
+  // `vall api tasks /tasks` (GET, or POST with -d); -X/--method still wins: `vall api tasks -X DELETE /tasks/1`
+  if (!path && m1.startsWith("/")) { path = m1; method = (str(p, "method") ?? (str(p, "data") !== undefined ? "POST" : "GET")).toUpperCase(); }
   if (!path || !/^(GET|POST|PUT|PATCH|DELETE|HEAD)$/.test(method)) return die(`vall api ${app} <GET|POST|PUT|PATCH|DELETE> <path>`, 2);
   const query: Record<string, string> = {};
   for (const kv of p.multi.query ?? []) { const [k, v] = kv.split(/=(.*)/s); query[k!] = v ?? ""; }
@@ -43,7 +45,8 @@ export async function apiCmd(argv: string[]) {
   if (has(p, "include")) { log(`HTTP ${res.status} ${res.statusText}`); for (const [k, v] of res.headers) log(`${k}: ${v}`); log(); }
   const out = str(p, "output");
   if (out) {
-    if (!res.ok) return die(await errorText(app, res));
+    if (!res.ok) return die(await errorText(app, res), res.status === 401 || res.status === 403 ? 4 : 1);
+    if (out === "-") return void await Bun.write(Bun.stdout, res); // -o -: the body to stdout, nothing else (pipes)
     await Bun.write(out, res);
     return log(`${out} (${res.headers.get("content-type") ?? "?"})`);
   }

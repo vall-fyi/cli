@@ -28,9 +28,12 @@ Docs: https://vall.fyi/docs/platform/cli
 | `api <app> [METHOD path]` | list an app's operations (from `/openapi.json`), or call one: `-d json\|@file\|-`, `-q k=v`, `-H 'k: v'`, `-o file`, `-i` |
 | `cron` | `ls run projects`, `sync` (crontab -l → a heartbeat per line, wrapped crontab; `--apply` installs it), `exec <slug\|id\|ping URL> -- cmd` (/start, exit code, last 100 KB of output) |
 | `env` | `projects envs ls get set unset export import run validate compare required init whoami` (also on its own as `vall-env`, below) |
+| `files` | `upload` (any size, resumable) `ls get rm share request requests` |
 | `flags` | `projects list get create set eval stale schedule` (was `vall-flags` / flags.mjs) |
-| `hooks` | `list listen tail replay` (was hooks.mjs) |
+| `hooks` | `list listen exec tail replay` (was hooks.mjs) |
 | `links` | `shorten list get pause resume check seal delete stats campaigns export import`, `receipt verify <file>` (offline Ed25519 check of a sealed link) |
+| `monitor` | `apply -f checks.yaml` (`--prune`, `--dry-run`), `list`, `test-alert` |
+| `notify` | `send` (`--wait` follows delivery) `get list destinations templates dead replay` |
 | `pass` | `ls get otp`, writes (`add edit rm mkvault share role unshare`), `ssh-agent` (SSH keys from Pass, memory only), decrypted locally with your master password (was pass.js) |
 | `pilot` | `browsers tabs active-tab open reload close activate screenshot text html links forms tables frames click type send workflows run-workflow runs run ask` (was Pilot's `pilot` binary) |
 | `review` | `<owner/name> <pr>` or a PR URL (queue, wait, print findings; `--depth`, `--full`, `--ai`, `--gate major` exits 1), `audit <owner/name> [--ref] [-o report.md]`, `show list audits findings repos` |
@@ -38,7 +41,7 @@ Docs: https://vall.fyi/docs/platform/cli
 | `tasks` | `projects list my show add move assign comment done` |
 | `update` | the latest vall: through npm / bun when installed that way, else the release binary (checksum verified) |
 
-Every command takes `--json` for raw output. Exit codes: 0 ok, 1 error, 2 usage, 4 not signed in / not allowed.
+Every command takes `--json` for raw output. Exit codes: 0 ok, 1 error, 2 usage, 3 still running after `--timeout` (review), 4 not signed in / not allowed. `-o -` (files get, shots, api) writes to stdout. `VALL_DEBUG=1` prints the stack of an unexpected error.
 
 The per-app CLIs (hooks.mjs, shots.mjs, pass.js, flags.mjs / the `vall-flags` npm bin, Pilot's `pilot`, the Go
 `vall-env`) are gone; their commands are all here.
@@ -72,9 +75,10 @@ org = "acme"
 
 **Per repo:** `.vall/mcp.toml` (the nearest one walking up from the cwd) takes the same keys plus `profile = "dev"`; its apps
 are loaded at start. Precedence per setting: flags (`--profile`, `--apps a,b`, `--read-only`, `--org`) > `.vall/mcp.toml` >
-profile > explore default. The explore tools are always there. `vall mcp --check` prints what it would start with.
+profile > explore default, except `read_only` and `exclude`, which add up: a repo file can't turn off your profile's `read_only`
+or drop its excludes. The explore tools are always there. `vall mcp --check` prints what it would start with.
 
-Apps without an MCP endpoint (Files, for now) are listed by `vall_apps` as REST-only (`vall api <app>`).
+Apps without an MCP endpoint are listed by `vall_apps` as REST-only (`vall api <app>`).
 
 ## vall-env (CI and deployments)
 

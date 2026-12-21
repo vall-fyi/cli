@@ -1,0 +1,105 @@
+// CLI edges found in bug hunt 82m: --org after "--", errors that used to crash with a stack, `vall api -X`, `-o -` to stdout,
+// a folder given to `files upload`, `links list --limit abc`, and `vall mcp` protocol negotiation / a last line without "\n".
+import { afterAll, expect, test } from "bun:test";
+import { mkdtempSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { takeOrgFlag } from "../src/core/args";
+import { uploadFile } from "../src/apps/files";
+
+const ROOT = join(import.meta.dir, "..");
+const seen: string[] = [];
+const srv = Bun.serve({
+  port: 0,
+  fetch(req) {
+    const u = new URL(req.url);
+    seen.push(`${req.method} ${u.pathname}`);
+    if (u.pathname === "/api/files/7") return Response.json({ id: "7", name: "a.bin", size: 3 });
+    if (u.pathname === "/api/files/7/download") return new Response(new Uint8Array([1, 2, 3]));
+    if (u.pathname === "/api/v1/endpoints/hk_t/stream") return new Response(new ReadableStream({ start(c) {
+      c.enqueue(new TextEncoder().encode(`event: ready\ndata: {"name":"t","url":"u"}\n\nevent: request\ndata: ${JSON.stringify({ id: "r1", method: "POST", path: "/", headers: [], bodyBase64: "" })}\n\n`));
+    } }), { headers: { "content-type": "text/event-stream" } });
+    if (u.pathname === "/api/v1/links") return Response.json({ data: [{ shortUrl: "s", destinationUrl: "d", clicks: 0, status: "live" }], nextCursor: null });
+    return Response.json({ ok: true });
+  },
+});
+afterAll(() => srv.stop(true));
+const cfg = mkdtempSync(join(tmpdir(), "vall-edges-"));
+const env = { ...process.env, VALL_CONFIG_DIR: cfg, VALL_KEYRING: "0", VALL_API_KEY: "vk_test", VALL_FILES_URL: `http://localhost:${srv.port}`,
+  VALL_TASKS_URL: `http://localhost:${srv.port}`, VALL_LINKS_URL: `http://localhost:${srv.port}`, VALL_ENV_URL: `http://localhost:${srv.port}`, VALL_ENV_CACHE_TTL: "0" };
+async function vall(args: string[], stdin?: string, bin = "src/main.ts") {
+  const p = Bun.spawn(["bun", join(ROOT, bin), ...args], { env, cwd: cfg, stdin: stdin === undefined ? "ignore" : new TextEncoder().encode(stdin), stdout: "pipe", stderr: "pipe" });
+  const [out, err, code] = await Promise.all([new Response(p.stdout).arrayBuffer(), new Response(p.stderr).text(), p.exited]);
+  return { out: new Uint8Array(out), text: new TextDecoder().decode(out), err, code };
+}
+
+test("--org is taken only before --: the child's own --org stays", () => {
+  const before = process.env.VALL_ORG;
+  expect(takeOrgFlag(["cron", "exec", "job", "--", "deploy", "--org", "acme"])).toEqual(["cron", "exec", "job", "--", "deploy", "--org", "acme"]);
+  expect(takeOrgFlag(["tasks", "list", "--org=web", "--json"])).toEqual(["tasks", "list", "--json"]);
+  expect(process.env.VALL_ORG).toBe("web");
+  expect(takeOrgFlag(["tasks", "--org", "--json"])).toBeNull(); // not a handle
+  if (before === undefined) delete process.env.VALL_ORG; else process.env.VALL_ORG = before;
+});
+test("a missing file or bad JSON file: one line on stderr, exit 1 (was a stack trace with source)", async () => {
+  const r = await vall(["links", "import", "nope.csv"]);
+  expect(r.code).toBe(1);
+  expect(r.err.trim()).toBe("vall: ENOENT: no such file or directory, open 'nope.csv'");
+  const a = await vall(["api", "tasks", "POST", "/tasks", "-d", "@nope.json"]);
+  expect(a.code).toBe(1);
+  expect(a.err.split("\n").filter(Boolean)).toHaveLength(1);
+});
+test("vall api: -X wins when the path comes first", async () => {
+  seen.length = 0;
+  expect((await vall(["api", "tasks", "-X", "DELETE", "/tasks/WEB-1"])).code).toBe(0);
+  expect(seen).toEqual(["DELETE /api/v1/tasks/WEB-1"]);
+});
+test("-o - writes the download to stdout and nothing else", async () => {
+  const f = await vall(["files", "get", "7", "-o", "-"]);
+  expect(f.code).toBe(0);
+  expect([...f.out]).toEqual([1, 2, 3]);
+  const a = await vall(["api", "files", "GET", "/api/files/7/download", "-o", "-"]);
+  expect([...a.out]).toEqual([1, 2, 3]);
+});
+test("files upload of a folder says so (was \"Can't reach files.vall.fyi: EISDIR\")", async () => {
+  process.env.VALL_FILES_URL = env.VALL_FILES_URL; process.env.VALL_FILES_API_KEY = "vk_test";
+  await expect(uploadFile(cfg)).rejects.toThrow(/isn't a file \(a folder/);
+  await expect(uploadFile(join(cfg, "nope.txt"))).rejects.toThrow(/nope\.txt: no such file/);
+});
+test("links list --limit abc → usage error (was: no request, \"No links.\")", async () => {
+  const r = await vall(["links", "list", "--limit", "abc"]);
+  expect(r.code).toBe(2);
+  expect((await vall(["links", "list", "--limit", "5"])).text).toContain("s");
+});
+test("vall mcp: unknown protocol version → ours; a last line without a newline is answered", async () => {
+  const init = JSON.stringify({ jsonrpc: "2.0", id: 1, method: "initialize", params: { protocolVersion: "1999-01-01" } });
+  const ping = JSON.stringify({ jsonrpc: "2.0", id: 2, method: "ping" });
+  const r = await vall(["mcp"], `${init}\n${ping}`);
+  const lines = r.text.trim().split("\n").map((l) => JSON.parse(l));
+  expect(lines.find((m) => m.id === 1)?.result.protocolVersion).toBe("2025-06-18");
+  expect(lines.find((m) => m.id === 2)?.result).toEqual({});
+  const ok = await vall(["mcp"], `${JSON.stringify({ jsonrpc: "2.0", id: 1, method: "initialize", params: { protocolVersion: "2025-03-26" } })}\n`);
+  expect(JSON.parse(ok.text).result.protocolVersion).toBe("2025-03-26");
+}, 20_000);
+test("vall env run / vall-env run: --org after -- reaches the command", async () => {
+  for (const bin of ["src/main.ts", "src/env-main.ts"]) {
+    const args = bin === "src/main.ts" ? ["env", "run", "-p", "web", "--", "echo", "--org", "acme"] : ["run", "-p", "web", "--", "echo", "--org", "acme"];
+    const r = await vall(args, undefined, bin);
+    expect(r.text).toBe("--org acme\n");
+  }
+  expect((await vall(["--org"], undefined, "src/env-main.ts")).code).toBe(2);
+});
+test("review --timeout 30s → usage error (was NaN: waited forever)", async () => {
+  expect((await vall(["review", "acme/shop", "1", "--timeout", "30s"])).code).toBe(2);
+});
+test("env set --generate 32x → usage error (was: no --generate, the value read from stdin)", async () => {
+  expect((await vall(["env", "set", "-p", "web", "--generate", "32x", "TOKEN"], "")).code).toBe(2);
+});
+test("hooks listen --forward localhost:PORT/path (no scheme) reaches the local server", async () => {
+  seen.length = 0;
+  const p = Bun.spawn(["bun", join(ROOT, "src/main.ts"), "hooks", "listen", "hk_t", "--forward", `localhost:${srv.port}/webhooks`], { env: { ...env, VALL_HOOKS_URL: `http://localhost:${srv.port}` }, stdout: "pipe", stderr: "pipe" });
+  for (let i = 0; i < 50 && !seen.includes("POST /webhooks"); i++) await Bun.sleep(100);
+  p.kill();
+  expect(seen).toContain("POST /webhooks");
+  expect((await vall(["hooks", "listen", "hk_t", "--forward", "ftp://x"])).code).toBe(2);
+});

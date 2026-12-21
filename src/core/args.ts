@@ -29,6 +29,24 @@ export class UsageError extends Error {}
 export const str = (p: Parsed, name: string) => (typeof p.f[name] === "string" ? (p.f[name] as string) : undefined);
 export const has = (p: Parsed, name: string) => p.f[name] !== undefined && p.f[name] !== "false";
 
+/** --org <handle> / --org=<handle> (before any "--", so `vall env run -- cmd --org x` keeps the child's flag): sets VALL_ORG for
+ *  this command. Returns the argv without it, or null when the handle is missing. */
+export function takeOrgFlag(argv: string[]): string[] | null {
+  const end = argv.indexOf("--"), i = argv.findIndex((a, k) => (a === "--org" || a.startsWith("--org=")) && (end < 0 || k < end));
+  if (i < 0) return argv;
+  const eq = argv[i]!.startsWith("--org="), v = eq ? argv[i]!.slice(6) : argv[i + 1];
+  if (!v || (!eq && (v === "--" || v.startsWith("-")))) return null;
+  process.env.VALL_ORG = v;
+  return [...argv.slice(0, i), ...argv.slice(i + (eq ? 1 : 2))];
+}
+/** An error nobody turned into a CliError (a file that isn't there, bad JSON in a file): one line on stderr, exit 1. The stack
+ *  only with VALL_DEBUG=1. */
+export function crashed(prog: string, e: unknown) {
+  if (process.env.VALL_DEBUG === "1") process.stderr.write(`${(e as Error)?.stack ?? e}\n`);
+  process.stderr.write(`${prog}: ${(e as Error)?.message ?? String(e)}\n`);
+  return 1;
+}
+
 /** --oidc (before any "--"): CI sign-in for this command (auth.ts oidcToken). */
 export function takeOidcFlag(argv: string[]) {
   const end = argv.indexOf("--"), i = argv.findIndex((a, k) => a === "--oidc" && (end < 0 || k < end));

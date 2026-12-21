@@ -64,7 +64,9 @@ export async function links(argv: string[]) {
     }
     case "list": {
       const q = { q: str(p, "query"), tag: str(p, "tag"), filter: str(p, "filter"), sort: str(p, "sort") };
-      const rows = await all("links", "/links", q, Number(str(p, "limit") ?? 200));
+      const limit = Number(str(p, "limit") ?? 200); // "abc" was NaN: no page was fetched and it said "No links."
+      if (!Number.isInteger(limit) || limit < 1) return die("--limit takes a whole number, 1 or more.", 2);
+      const rows = await all("links", "/links", q, limit);
       return out(rows, () => rows.length ? table(rows.map((l: any) => [l.shortUrl, l.destinationUrl.length > 60 ? `${l.destinationUrl.slice(0, 59)}…` : l.destinationUrl, state(l), l.clicks]), ["SHORT URL", "DESTINATION", "STATE", "CLICKS"]) : log("No links."));
     }
     case "get": case "inspect": return one(await api("links", "GET", `/links/${id()}`));

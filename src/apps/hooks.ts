@@ -67,6 +67,12 @@ export async function hooks(argv: string[]) {
   const respond = has(p, "respond"), strip = (str(p, "strip-prefix") ?? "").replace(/\/+$/, ""), keepPath = !has(p, "no-path");
   // listen: one endpoint with --forward, or several hk_…=url pairs (one stream each).
   const pairs: [string, string | undefined][] = cmd === "listen" && !str(p, "forward") ? p._.slice(1).map((a) => a.split(/=(.*)/s) as [string, string]) : [[id ?? "", str(p, "forward")]];
+  // --forward localhost:3000/x or :3000 (no scheme, as other webhook CLIs take it) → http://…; it parsed as scheme "localhost:"
+  for (const pr of pairs) if (pr[1]) {
+    const t = /^[a-z][a-z0-9+.-]*:\/\//i.test(pr[1]) ? pr[1] : `http://${pr[1].replace(/^:/, "localhost:")}`;
+    if (!URL.canParse(t) || !/^https?:$/.test(new URL(t).protocol)) return die(`${pr[1]} isn't an http(s) URL to forward to.`, 2);
+    pr[1] = t;
+  }
   const run = cmd === "exec" ? p.rest : null;
   if (!pairs.length || pairs.some(([e, f]) => !HK.test(e) || (cmd === "listen" && !f)) || (cmd === "exec" && !run?.length))
     return die(cmd === "listen" ? "vall hooks listen <hk_endpoint> --forward <http://localhost:port/path> [--respond]\n       vall hooks listen hk_a=http://localhost:3000 hk_b=http://localhost:4000/hooks"

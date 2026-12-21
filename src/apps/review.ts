@@ -20,7 +20,8 @@ vall review audits [-r owner/name]                     recent audits
 vall review findings [-r owner/name] [--severity s] [--status open|fixed|dismissed]
 vall review repos                                      connected repositories
 
---gate exits 1 when open findings at or above that severity remain (for CI and agents).`;
+--gate exits 1 when open findings at or above that severity remain (for CI and agents).
+--timeout (seconds, default 1800): still running then → exit 3 (vall review show <id> picks it up later).`;
 
 export const SEVERITIES = ["nit", "minor", "major", "critical"];
 const DONE = new Set(["done", "skipped", "failed", "cancelled"]);
@@ -115,7 +116,8 @@ export async function review(argv: string[]) {
   if (has(p, "help") || !cmd) return log(HELP);
   const gate = str(p, "gate");
   if (gate && !SEVERITIES.includes(gate)) return die("--gate is critical, major, minor or nit", 2);
-  const timeout = Number(str(p, "timeout") ?? 1800);
+  const timeout = Number(str(p, "timeout") ?? 1800); // "30s" was NaN: the wait never timed out (a CI job hung)
+  if (!(timeout > 0)) return die("--timeout takes seconds, like 600.", 2);
   const enc = encodeURIComponent;
   switch (cmd) {
     case "repos": {

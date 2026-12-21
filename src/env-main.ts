@@ -5,19 +5,14 @@
 //   dist/release/vall-env-<os>-<arch>   a compiled binary (bun build --compile) next to vall's
 // Credentials: --oidc in CI (no secret at all), VALL_ENV_API_KEY or VALL_API_KEY (no login, no keychain needed), else the session `vall login` left.
 import { env } from "./apps/env";
-import { takeOidcFlag, UsageError } from "./core/args";
+import { crashed, takeOidcFlag, takeOrgFlag, UsageError } from "./core/args";
 import { CliError, info, log } from "./core/out";
 import { VERSION } from "./version";
 
 export async function main(argv: string[]) {
-  const i = argv.findIndex((a) => a === "--org" || a.startsWith("--org="));
-  if (i >= 0) {
-    const v = argv[i]!.includes("=") ? argv[i]!.split("=")[1] : argv[i + 1];
-    if (!v) { info("--org needs a handle"); return 2; }
-    process.env.VALL_ORG = v;
-    argv = [...argv.slice(0, i), ...argv.slice(i + (argv[i]!.includes("=") ? 1 : 2))];
-  }
-  argv = takeOidcFlag(argv);
+  const a = takeOrgFlag(argv);
+  if (!a) { info("vall-env: --org needs a handle"); return 2; }
+  argv = takeOidcFlag(a);
   if (argv[0] === "-v" || argv[0] === "--version" || argv[0] === "version") { log(VERSION); return 0; }
   if (argv[0] === "help") argv = ["--help"];
   try {
@@ -26,7 +21,7 @@ export async function main(argv: string[]) {
   } catch (e) {
     if (e instanceof CliError) { info(`vall-env: ${e.message}`); return e.code; }
     if (e instanceof UsageError) { info(`vall-env: ${e.message}`); return 2; }
-    throw e;
+    return crashed("vall-env", e);
   }
 }
 

@@ -73,6 +73,8 @@ export const EXPLORE: Tool[] = [
     annotations: { readOnlyHint: true, idempotentHint: true, openWorldHint: false, title: "Switch org" } },
 ];
 
+/** MCP versions this server speaks, newest first; a client asking for another gets the newest (the spec's negotiation). */
+export const PROTOCOLS = ["2025-06-18", "2025-03-26", "2024-11-05"];
 const TOOLS_TTL = Math.max(1_000, Number(process.env.VALL_MCP_TOOLS_TTL_MS ?? 300_000));
 export function createServer(o: { settings: Resolved; backend: Backend; notify: (msg: object) => void; log?: (s: string) => void }) {
   const { backend, settings } = o;
@@ -246,7 +248,7 @@ export function createServer(o: { settings: Resolved; backend: Backend; notify: 
     try {
       switch (msg.method) {
         case "initialize": return ok({
-          protocolVersion: typeof msg.params?.protocolVersion === "string" ? msg.params.protocolVersion : "2025-06-18",
+          protocolVersion: PROTOCOLS.includes(msg.params?.protocolVersion) ? msg.params.protocolVersion : PROTOCOLS[0],
           capabilities: { tools: { listChanged: true } }, serverInfo: { name: "vall", title: "vAll", version: VERSION },
           instructions: "vAll apps (tasks, files, notify, env, …) for your signed-in org. Tools load per app: vall_apps lists the apps, vall_find_tool searches every app's tools, vall_enable {app} loads one app's tools (named <app>_<tool>), vall_disable unloads. vall_use_org switches org."
             + (enabled.size ? ` Loaded at start: ${[...enabled].join(", ")}.` : ""),
@@ -340,6 +342,11 @@ export async function serveStdio(settings: Resolved, backend: Backend = httpBack
       one(line).catch((e) => log(`vall mcp: ${(e as Error).message}`)).finally(() => { pending--; finish(); });
     }
   });
-  process.stdin.on("end", () => { ended = true; finish(); });
+  // a last message without a trailing newline (printf '%s' "$msg" | vall mcp) still gets its answer
+  process.stdin.on("end", () => {
+    const line = buf.trim(); buf = "";
+    if (line) { pending++; one(line).catch((e) => log(`vall mcp: ${(e as Error).message}`)).finally(() => { pending--; finish(); }); }
+    ended = true; finish();
+  });
   await done;
 }
