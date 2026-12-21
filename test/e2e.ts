@@ -149,7 +149,8 @@ try {
     ok(/^https:\/\/files\.vall\.fyi\/r\//.test(rq?.url ?? "") && rq.maxFiles === 2, "files request → a public upload link");
     ok((await vall(["files", "requests"])).out.includes(`CLI ${KEY}`), "files requests lists it");
     if (rq?.id) await vall(["api", "files", "DELETE", `/api/requests/${rq.id}`]);
-    ok((await vall(["files", "rm", String(up?.id), "--forever"])).code === 0, "files rm --forever");
+    const rmj = await vall(["files", "rm", String(up?.id), "--forever", "--json"]);
+    ok(rmj.code === 0 && jsonOf(rmj.out)?.deleted === "forever", "files rm --forever --json");
     rmSync(fdir, { recursive: true, force: true });
   }
 
@@ -299,6 +300,10 @@ try {
   const er = await vall(["env", "run", "-p", EP, "-e", "dev", "--", "sh", "-c", 'echo "$APP_URL|$DB_PASSWORD"; exit 3']);
   ok(er.code === 3 && er.out.trim() === 'https://e2e.example|pa ss"word', `vall env run injects vars, passes the exit code (${er.code})`);
   ok((await vall(["env", "get", "-p", EP, "-e", "dev", "DB_PASSWORD"])).out === 'pa ss"word\n', "vall env get");
+  const ej = await vall(["env", "set", "-p", EP, "-e", "dev", "--config", "JSON_OUT=1", "--json"]), uj = await vall(["env", "unset", "-p", EP, "-e", "dev", "JSON_OUT", "--json"]);
+  ok(typeof jsonOf(ej.out)?.version === "number" && jsonOf(uj.out)?.deleted?.[0] === "JSON_OUT", "vall env set/unset --json print JSON");
+  const cb = await vall(["completion", "bash"]);
+  ok(cb.code === 0 && cb.out.includes("complete -o default -F _vall vall") && Bun.spawnSync(["bash", "-n"], { stdin: new TextEncoder().encode(cb.out) }).exitCode === 0, "vall completion bash");
 
   // ---- pilot with the session (no browser connected for the e2e user) ----
   const pb = await vall(["pilot", "browsers"]);

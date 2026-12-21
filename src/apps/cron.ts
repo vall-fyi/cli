@@ -1,7 +1,7 @@
 // vall cron: jobs and heartbeats on cron.vall.fyi (/api/v1). `sync` puts this machine's crontab under heartbeats (like
 // `cronitor sync`): each line gets a heartbeat (slug from its command, updated on the next sync) and comes back wrapped in
 // pings. `exec` wraps one command: /start, then its exit code with the end of its output.
-import { parse, has, str } from "../core/args";
+import { parse, has, str, whole } from "../core/args";
 import { api } from "../core/http";
 import { die, info, json, log, table } from "../core/out";
 
@@ -81,16 +81,16 @@ export async function cron(argv: string[]) {
       if (!text.trim()) return die("The crontab is empty: nothing to sync.", 1);
       const tz = str(p, "tz") ?? Intl.DateTimeFormat().resolvedOptions().timeZone;
       const r = await api("cron", "POST", "/heartbeats/import", { body: { crontab: text, sync: true, timezone: tz, environment: where.env, project: where.project,
-        graceSec: str(p, "grace") ? Number(str(p, "grace")) : undefined } });
+        graceSec: whole(p, "grace") } });
       // Lines that aren't jobs (comments, VAR=…, @reboot, skipped ones) stay as they were; job lines are replaced in place.
       const byLine = new Map<number, string>(r.crontab.trim().split("\n").map((l: string, i: number) => [r.data[i].line, l]));
       const merged = text.replace(/\n$/, "").split("\n").map((l, i) => byLine.get(i + 1) ?? l).join("\n") + "\n";
       for (const s of r.skipped) info(`line ${s.line} skipped: ${s.reason}`);
       if (!has(p, "apply")) return out({ ...r, crontab: merged }, () => { info(`${r.data.length} heartbeats synced. Install with --apply, or:`); log(merged.trimEnd()); });
-      if (file) { await Bun.write(file, merged); return info(`${r.data.length} heartbeats synced; ${file} rewritten.`); }
+      if (file) { await Bun.write(file, merged); return out({ ...r, crontab: merged, file }, () => info(`${r.data.length} heartbeats synced; ${file} rewritten.`)); }
       const w = Bun.spawnSync(["crontab", "-"], { stdin: new TextEncoder().encode(merged), stderr: "pipe" });
       if (w.exitCode !== 0) return die(`crontab - failed: ${w.stderr.toString().trim()}`, 1);
-      return info(`${r.data.length} heartbeats synced; crontab installed.`);
+      return out({ ...r, crontab: merged, installed: true }, () => info(`${r.data.length} heartbeats synced; crontab installed.`));
     }
     case "exec": {
       if (!a1 || !p.rest?.length) return die("vall cron exec <slug | heartbeat id | ping URL> -- <command…>", 2);

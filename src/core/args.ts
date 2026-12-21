@@ -28,6 +28,13 @@ export function parse(argv: string[], spec: Spec = {}): Parsed {
 export class UsageError extends Error {}
 export const str = (p: Parsed, name: string) => (typeof p.f[name] === "string" ? (p.f[name] as string) : undefined);
 export const has = (p: Parsed, name: string) => p.f[name] !== undefined && p.f[name] !== "false";
+/** A flag that the API takes as an integer: digits only (a typo like 10x or 1.5 is a usage error, never NaN → null). */
+export const whole = (p: Parsed, name: string) => {
+  const s = str(p, name);
+  if (s === undefined) return undefined;
+  if (!/^\d{1,15}$/.test(s)) throw new UsageError(`--${name} takes a whole number.`);
+  return Number(s);
+};
 
 /** --org <handle> / --org=<handle> (before any "--", so `vall env run -- cmd --org x` keeps the child's flag): sets VALL_ORG for
  *  this command. Returns the argv without it, or null when the handle is missing. */

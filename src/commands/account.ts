@@ -15,10 +15,13 @@ export async function login(argv: string[]) {
   }
   if (A.envKey()) info("Note: VALL_API_KEY is set; commands keep using it until you unset it.");
   const r = await A.login({ browser: !has(p, "no-browser"), org: str(p, "org"), print: info });
+  if (has(p, "json")) return json({ via: "session", user: r.user, org: readConfig().org ?? r.org.handle, store: r.store });
   info(`Signed in as ${r.user.email}. Org: ${readConfig().org ?? r.org.handle}${r.store === "file" ? ` (session saved in ${join(configDir(), "credentials.json")}, no keychain here)` : ""}.`);
 }
-export async function logout() {
-  info((await A.logout()) ? "Signed out." : "Wasn't signed in.");
+export async function logout(argv: string[] = []) {
+  const was = await A.logout();
+  if (has(parse(argv), "json")) return json({ signedOut: was });
+  info(was ? "Signed out." : "Wasn't signed in.");
 }
 export async function whoami(argv: string[]) {
   const p = parse(argv);
@@ -52,6 +55,7 @@ export async function org(argv: string[]) {
     if (!o) return die(`You're not in "${target}". Yours: ${m.orgs.map((x) => x.handle).join(", ")}`);
     writeConfig({ org: o.handle });
     writeJson("tokens.json", {});
+    if (has(p, "json")) return json({ id: o.id, handle: o.handle, name: o.name, overriddenBy: process.env.VALL_ORG && process.env.VALL_ORG !== o.handle ? process.env.VALL_ORG : null });
     info(`Now using ${o.name} (${o.handle}).`);
     // VALL_ORG (or --org) beats the saved default: say so instead of claiming the switch took effect here
     if (process.env.VALL_ORG && process.env.VALL_ORG !== o.handle) info(`VALL_ORG=${process.env.VALL_ORG} is set, so commands in this shell still use ${process.env.VALL_ORG}.`);

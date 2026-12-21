@@ -6,7 +6,7 @@ import { dirname, join, relative, resolve } from "node:path";
 import { parse, has, str } from "../core/args";
 import { api, appUrl, errorText, request, Unreachable } from "../core/http";
 import { envKey, oidcMode } from "../core/auth";
-import { CliError, die, info, log, table } from "../core/out";
+import { CliError, die, info, json, log, table } from "../core/out";
 import { exec, promptHidden, promptLine, readText, run } from "../core/sys";
 import * as cache from "./env-cache";
 
@@ -142,7 +142,7 @@ export async function env(argv: string[], prog = "vall env") {
       if (args.length !== 1) return die(`${prog} get KEY`, 2);
       const v = await api<Var>("env", "GET", envPath(`/vars/${enc(args[0]!)}`), { query: { reason: str(p, "reason") } });
       if (v.value === null || v.value === undefined) return die(`${args[0]}: value not readable with this credential.`);
-      return log(v.value);
+      return has(p, "json") ? json(v) : log(v.value);
     }
     case "set": {
       if (!args.length) return die(`${prog} set KEY=VALUE … | ${prog} set KEY (prompt or stdin) | ${prog} set --generate N KEY`, 2);
@@ -151,6 +151,7 @@ export async function env(argv: string[], prog = "vall env") {
       if (!Number.isInteger(gen) || gen < 0) return die("--generate takes a length, like 32.", 2);
       const bare = args.filter((a) => !a.includes("="));
       if (!gen && bare.length && args.length > 1) return die(`${bare[0]}: expected KEY=VALUE (a bare KEY reads its value from a prompt or stdin, one at a time)`, 2);
+      const done: unknown[] = [], J = has(p, "json");
       for (const a of args) {
         const i = a.indexOf("="), body: Record<string, unknown> = { secret: !has(p, "config") };
         if (has(p, "sealed")) { if (has(p, "config")) return die("--sealed is for secrets, not --config", 2); body.sealed = true; }
@@ -162,7 +163,7 @@ export async function env(argv: string[], prog = "vall env") {
           body.dynamic = { app: str(p, "dynamic"), scopes: (str(p, "scopes") ?? "").split(",").map((x) => x.trim()).filter(Boolean),
             ...(m ? { ttl: Number(m[1]) * ({ s: 1, m: 60, h: 3600 } as Record<string, number>)[m[2] || "s"]! } : {}) };
           const r = await sys(() => api("env", "PUT", envPath(`/vars/${enc(a)}`), { body }));
-          log(`${a} set (v${r.version}, dynamic ${str(p, "dynamic")} key)`);
+          if (J) done.push(r); else log(`${a} set (v${r.version}, dynamic ${str(p, "dynamic")} key)`);
           continue;
         }
         if (str(p, "folder") !== undefined) body.folder = str(p, "folder");
@@ -172,21 +173,25 @@ export async function env(argv: string[], prog = "vall env") {
         else body.value = (await readText("-")).replace(/\r?\n$/, "");
         const key = i < 0 ? a : a.slice(0, i);
         const r = await sys(() => api("env", "PUT", envPath(`/vars/${enc(key)}`), { body }));
-        log(`${key} set (v${r.version}${r.sealed ? ", sealed" : ""})`);
+        if (J) done.push(r); else log(`${key} set (v${r.version}${r.sealed ? ", sealed" : ""})`);
       }
+      if (J) json(done.length === 1 ? done[0] : done);
       return;
     }
     case "seal": {
       if (!args.length) return die(`${prog} seal KEY …`, 2);
+      const done: unknown[] = [];
       for (const k of args) {
         const r = await sys(() => api("env", "POST", envPath(`/vars/${enc(k)}/seal`)));
-        log(r.changed === false ? `${k} was sealed already` : `${k} sealed`);
+        if (has(p, "json")) done.push({ key: k, ...r }); else log(r.changed === false ? `${k} was sealed already` : `${k} sealed`);
       }
+      if (has(p, "json")) json(done.length === 1 ? done[0] : done);
       return;
     }
     case "unset": {
       if (!args.length) return die(`${prog} unset KEY …`, 2);
-      for (const k of args) { await sys(() => api("env", "DELETE", envPath(`/vars/${enc(k)}`))); log(`${k} deleted`); }
+      for (const k of args) { await sys(() => api("env", "DELETE", envPath(`/vars/${enc(k)}`))); if (!has(p, "json")) log(`${k} deleted`); }
+      if (has(p, "json")) json({ deleted: args });
       return;
     }
     case "pull":
@@ -218,7 +223,7 @@ export async function env(argv: string[], prog = "vall env") {
       if (project === SYSTEM) return managed("a .env file can't be imported into it");
       const src = await readText(args[0]!).catch(() => die(`Can't read ${args[0]}.`));
       const r = await api("env", "POST", envPath("/import"), { body: { dotenv: src, secret: !has(p, "config") } });
-      return log(`Imported ${r.imported} variables into ${project}/${envName}`);
+      return has(p, "json") ? json(r) : log(`Imported ${r.imported} variables into ${project}/${envName}`);
     }
     case "run": {
       if (!p.rest?.length) return die(`${prog} run [--no-cache] [--watch [--interval S]] -- CMD [ARGS …]`, 2);
@@ -242,17 +247,20 @@ export async function env(argv: string[], prog = "vall env") {
       }
       if (sub === "rm") {
         if (!rest.length) return die(`${prog} personal rm KEY …`, 2);
-        for (const k of rest) { await api("env", "DELETE", envPath(`/personal/${enc(k)}`)); log(`your override of ${k} removed`); }
+        for (const k of rest) { await api("env", "DELETE", envPath(`/personal/${enc(k)}`)); if (!has(p, "json")) log(`your override of ${k} removed`); }
+        if (has(p, "json")) json({ deleted: rest });
         return;
       }
       if (sub !== "set" || !rest.length) return die(`${prog} personal [ls | set KEY=VALUE … [--config] | rm KEY …]`, 2);
+      const done: unknown[] = [];
       for (const a of rest) {
         const i = a.indexOf("=");
         const value = i >= 0 ? a.slice(i + 1) : process.stdin.isTTY ? await promptHidden(`${a} (hidden): `) : (await readText("-")).replace(/\r?\n$/, "");
         const key = i < 0 ? a : a.slice(0, i);
         const r = await api("env", "PUT", envPath(`/personal/${enc(key)}`), { body: { value, secret: !has(p, "config") } });
-        log(`your override of ${key} set (v${r.version}); use it with --personal`);
+        if (has(p, "json")) done.push(r); else log(`your override of ${key} set (v${r.version}); use it with --personal`);
       }
+      if (has(p, "json")) json(done.length === 1 ? done[0] : done);
       return;
     }
     case "validate": {
@@ -282,10 +290,10 @@ export async function env(argv: string[], prog = "vall env") {
       }
       if (!key || !["add", "rm"].includes(sub)) return die(`${prog} required [add KEY [--envs a,b] | rm KEY]`, 2);
       if (project === SYSTEM) return managed("it has no required keys");
-      if (sub === "rm") { await api("env", "DELETE", `${base}/${enc(key)}`); return log(`${key} is no longer required`); }
+      if (sub === "rm") { await api("env", "DELETE", `${base}/${enc(key)}`); return has(p, "json") ? json({ key, required: false }) : log(`${key} is no longer required`); }
       const envs = (str(p, "envs") ?? "").split(",").map((x) => x.trim()).filter(Boolean);
       await api("env", "PUT", `${base}/${enc(key)}`, { body: { envs } });
-      return log(`${key} required in ${envs.length ? envs.join(", ") : "every environment"}`);
+      return has(p, "json") ? json({ key, required: true, envs }) : log(`${key} required in ${envs.length ? envs.join(", ") : "every environment"}`);
     }
     case "init": {
       const f = join(resolve("."), ".vall-env.json");

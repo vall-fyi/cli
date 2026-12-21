@@ -318,13 +318,13 @@ export async function pass(argv: string[]) {
     if (pw) d.password = pw;
     if (!d.name) return die("An item needs a name.");
     await api("pass", "PUT", `/items/${it.id}`, { body: { aad: 2, key_version: v.key_version, revision: it.revision, data: await C.sealJson(v.key, d, C.itemAad(it.id, v.id, it.revision + 1)) } });
-    return log(`Changed ${v.name}/${d.name}`);
+    return log(has(p, "json") ? JSON.stringify({ id: it.id, path: `${v.name}/${d.name}` }) : `Changed ${v.name}/${d.name}`);
   }
   if (cmd === "rm") {
     const it = itemByRef(s, ref!);
     await confirm(`Delete ${it.path} (and its files) for everyone in the vault?`, p);
     await api("pass", "DELETE", `/items/${it.id}`);
-    return log(`Deleted ${it.path}`);
+    return log(has(p, "json") ? JSON.stringify({ id: it.id, path: it.path, deleted: true }) : `Deleted ${it.path}`);
   }
   if (cmd === "mkvault") {
     const id = (await api("pass", "POST", "/ids")).id as string, raw = C.newVaultKey(), key = await C.vaultKey(raw);
@@ -343,13 +343,14 @@ export async function pass(argv: string[]) {
     await checkKeys(s, [who], p);
     const r = await api("pass", "POST", `/vaults/${v.id}/members`, { body: { user_id: who.user_id, role, key_version: v.key_version,
       wrapped_key: await C.sealTo(who.public_key, v.raw, C.vaultKeyAad(v.id, v.key_version, who.public_key)) } });
+    if (has(p, "json")) return log(JSON.stringify({ vault: v.name, email: who.email, role: ROLE[r.role] }));
     return log(`Shared ${v.name} with ${who.email} (${ROLE[r.role]}${r.role !== role ? ": they're a viewer in the org" : ""})`);
   }
   if (cmd === "role") {
     const who = (await people()).find((x) => String(x.email).toLowerCase() === a3!.toLowerCase());
     if (!who) return die(`${a3} isn't in this organization.`);
     const r = await api("pass", "PUT", `/vaults/${v.id}/members/${who.user_id}`, { body: { role: ROLE_IN[a4!] } });
-    return log(`${who.email}: ${ROLE[r.role]} in ${v.name}`);
+    return log(has(p, "json") ? JSON.stringify({ vault: v.name, email: who.email, role: ROLE[r.role] }) : `${who.email}: ${ROLE[r.role]} in ${v.name}`);
   }
   // unshare
   const ms = await api("pass", "GET", `/vaults/${v.id}/members`);
@@ -358,5 +359,5 @@ export async function pass(argv: string[]) {
   if (m.user_id === s.me.user) return die("You can't remove yourself here: leave the vault in the browser.");
   await confirm(`Remove ${m.email} from ${v.name}? The vault gets a new key; treat what they already saw as exposed.`, p);
   await rekey(s, v, [m.user_id], p);
-  log(`Removed ${m.email} from ${v.name}; the vault has a new key`);
+  log(has(p, "json") ? JSON.stringify({ vault: v.name, email: m.email, removed: true }) : `Removed ${m.email} from ${v.name}; the vault has a new key`);
 }

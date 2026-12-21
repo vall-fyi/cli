@@ -2,7 +2,7 @@
 // delete, analytics, import/export) plus `receipt verify`, the offline check of a sealed link's Ed25519 receipt.
 import { createHash, createPublicKey, verify } from "node:crypto";
 import { readFileSync, writeFileSync } from "node:fs";
-import { parse, has, str } from "../core/args";
+import { parse, has, str, whole } from "../core/args";
 import { all, api, errorText, request } from "../core/http";
 import { die, json, log, table } from "../core/out";
 
@@ -56,10 +56,10 @@ export async function links(argv: string[]) {
   switch (cmd) {
     case "shorten": {
       const url = need(a1, "vall links shorten <url> [--code c]");
-      const max = str(p, "max-clicks");
+      const max = whole(p, "max-clicks");
       const l = await api("links", "POST", "/links", { body: { destinationUrl: url, customCode: str(p, "code"), title: str(p, "title"), campaignId: str(p, "campaign"),
         tags: str(p, "tags")?.split(",").map((t) => t.trim()).filter(Boolean), domain: has(p, "org-site") ? "org" : undefined, expiresAt: str(p, "expires"),
-        maxClicks: max === undefined ? undefined : Number(max) } });
+        maxClicks: max } });
       return out(l, () => log(l.shortUrl));
     }
     case "list": {
@@ -90,7 +90,7 @@ export async function links(argv: string[]) {
       const res = await request("links", "GET", "/links/export", { query: { tag: str(p, "tag"), filter: str(p, "filter") }, headers: { accept: "text/csv" } });
       if (!res.ok) return die(await errorText("links", res));
       const csv = await res.text(), file = str(p, "output");
-      if (file) { writeFileSync(file, csv); return log(`Wrote ${csv.trimEnd().split("\n").length - 1} links to ${file}.`); }
+      if (file) { writeFileSync(file, csv); return out({ path: file, links: csv.trimEnd().split("\n").length - 1 }, () => log(`Wrote ${csv.trimEnd().split("\n").length - 1} links to ${file}.`)); }
       return process.stdout.write(csv);
     }
     case "import": {

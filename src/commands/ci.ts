@@ -50,13 +50,13 @@ export async function ci(argv: string[]) {
     }
     case "on": case "off": case "repin": {
       if (!arg) return die(`vall ci ${cmd} <id>`, 2);
-      await call("POST", `/rules/${encodeURIComponent(arg)}/${cmd}`);
-      return info("Saved.");
+      const r = await call("POST", `/rules/${encodeURIComponent(arg)}/${cmd}`);
+      return has(p, "json") ? json(r ?? { id: arg, ok: true }) : info("Saved.");
     }
     case "rm": case "delete": {
       if (!arg) return die("vall ci rm <id>", 2);
       await call("DELETE", `/rules/${encodeURIComponent(arg)}`);
-      return info("Deleted.");
+      return has(p, "json") ? json({ id: arg, deleted: true }) : info("Deleted.");
     }
     case "test": {
       const raw = !arg || arg === "-" ? await readText("-") : existsSync(arg) ? readFileSync(arg, "utf8") : arg;

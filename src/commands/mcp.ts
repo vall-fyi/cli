@@ -31,6 +31,7 @@ Profiles, in ${userFile()}:
   read_only = true          # only tools that read (readOnlyHint)
   exclude = ["*_delete_*"]  # rarely needed
 Per repo, .vall/mcp.toml (nearest one up from the current directory): apps, org, read_only, exclude, profile.
+A repo file's org is used only if your own mcp.toml allows it: repo_orgs = ["acme"] (top level).
 Precedence: flags > .vall/mcp.toml > profile > explore; read_only and exclude add up (a repo file can't loosen them).
 Explore tools stay available either way.`;
 
@@ -42,8 +43,9 @@ export async function mcp(argv: string[]) {
   const s = resolveSettings({ flags: { profile: str(p, "profile"), apps: apps ? apps.split(/[\s,]+/).filter(Boolean) : undefined,
     read_only: has(p, "read-only") ? true : undefined } });
   if (!process.env.VALL_ORG && s.org) process.env.VALL_ORG = s.org; // --org (main.ts) and VALL_ORG win over config files
+  for (const w of s.warnings) info(`vall mcp: ${w}`);
   // --check: print what it would start with (for people, not agents), then exit
-  if (has(p, "check")) return log(JSON.stringify({ apps: s.apps, org: process.env.VALL_ORG || null, readOnly: s.readOnly, exclude: s.exclude, profile: s.profile ?? null, from: s.sources, signedIn: signedIn() }, null, 2));
+  if (has(p, "check")) return log(JSON.stringify({ apps: s.apps, org: process.env.VALL_ORG || null, readOnly: s.readOnly, exclude: s.exclude, profile: s.profile ?? null, from: s.sources, warnings: s.warnings, signedIn: signedIn() }, null, 2));
   if (!signedIn()) info("vall mcp: not signed in yet; tools will say so until you run `vall login`.");
   await serveStdio(s);
 }

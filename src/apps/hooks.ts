@@ -58,7 +58,8 @@ export async function hooks(argv: string[]) {
     const t0 = Date.now();
     try {
       const res = await fetch(...outgoing(r, r.body, r.bodyEncoding, to)), text = await res.text();
-      log(`${line(r)} → ${to}  ${res.status} (${Date.now() - t0} ms)\n${text.slice(0, 2000)}`);
+      if (has(p, "json")) log(JSON.stringify({ id: r.id, to, status: res.status, ms: Date.now() - t0, body: text.slice(0, 2000) }, null, 2));
+      else log(`${line(r)} → ${to}  ${res.status} (${Date.now() - t0} ms)\n${text.slice(0, 2000)}`);
       if (!res.ok) process.exitCode = 1;
     } catch (e) { die(`${to} failed: ${(e as Error).message}`); }
     return;

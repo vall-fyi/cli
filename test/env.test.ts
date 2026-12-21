@@ -59,6 +59,9 @@ test("set KEY reads the value from stdin (one trailing newline dropped); bare KE
   expect((await venv(["set", "S"], { stdin: "s3 cr=et\n" })).code).toBe(0);
   expect(puts.at(-1)).toEqual({ path: "/api/v1/projects/p/envs/dev/vars/S", body: { secret: true, value: "s3 cr=et" } });
   expect((await venv(["set", "S", "T=1"])).code).toBe(2);
+  // --json: the API's answer instead of a sentence (83a)
+  const one = await venv(["set", "S=1", "--json"]), two = await venv(["set", "S=1", "T=2", "--json"]);
+  expect([JSON.parse(one.out), JSON.parse(two.out)]).toEqual([{ version: 3 }, [{ version: 3 }, { version: 3 }]]);
 });
 
 test("export: dotenv, shell, json, example; -o writes 0600, refuses to replace, adds to .gitignore", async () => {

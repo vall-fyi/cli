@@ -32,5 +32,6 @@ export async function shots(argv: string[]) {
   const out = str(p, "out") ?? `${new URL(first.includes("://") ? first : `https://${first}`).hostname}.${ext}`;
   if (out === "-") return void await Bun.write(Bun.stdout, await r.arrayBuffer()); // -o -: the image to stdout, nothing else
   await Bun.write(out, await r.arrayBuffer());
+  if (has(p, "json")) return log(JSON.stringify({ path: out, id: r.headers.get("x-capture-id"), contentType: r.headers.get("content-type"), cached: r.headers.get("x-cache") === "HIT" }, null, 2));
   log(`${out}  (${r.headers.get("x-capture-id")}${r.headers.get("x-cache") === "HIT" ? ", from cache" : ""})`);
 }

@@ -2,7 +2,7 @@
 // upload requests. Through Files' documented API (files.vall.fyi/openapi.json).
 import { resolve, basename } from "node:path";
 import { statSync } from "node:fs";
-import { parse, has, str } from "../core/args";
+import { parse, has, str, whole } from "../core/args";
 import { all, api, errorText, request } from "../core/http";
 import { readJson, writeJson } from "../core/config";
 import { die, info, isTTY, json, log, table } from "../core/out";
@@ -189,11 +189,12 @@ export async function files(argv: string[]) {
     const out = str(p, "out") ?? basename(meta.name);
     if (out === "-") return void await Bun.write(Bun.stdout, r); // -o -: the bytes to stdout, nothing else (pipes)
     await Bun.write(out, r);
-    return log(`${out}  (${fmt(meta.size)})`);
+    return has(p, "json") ? json({ id: meta.id ?? id, name: meta.name, size: meta.size, path: out }) : log(`${out}  (${fmt(meta.size)})`);
   }
   if (cmd === "rm" || cmd === "delete") {
     const id = args[0] ?? die("vall files rm <id> [--forever]", 2);
     await api("files", "DELETE", `/api/files/${id}`, { query: { permanent: has(p, "forever") ? 1 : undefined } });
+    if (has(p, "json")) return json({ id, deleted: has(p, "forever") ? "forever" : "bin" });
     return log(has(p, "forever") ? "Deleted for good." : "Moved to the bin (7 days).");
   }
   if (cmd === "share") {
@@ -208,7 +209,7 @@ export async function files(argv: string[]) {
   }
   if (cmd === "request") {
     const name = args.join(" ").trim() || die("vall files request <name>", 2);
-    const r = await api("files", "POST", "/api/requests", { body: { name, ...(str(p, "expires") ? { expires: str(p, "expires") } : {}), ...(str(p, "max-files") ? { max_files: /^\d+$/.test(str(p, "max-files")!) ? Number(str(p, "max-files")) : die("--max-files is a whole number", 2) } : {}),
+    const r = await api("files", "POST", "/api/requests", { body: { name, ...(str(p, "expires") ? { expires: str(p, "expires") } : {}), ...(str(p, "max-files") ? { max_files: whole(p, "max-files") } : {}),
       ...(str(p, "message") ? { message: str(p, "message") } : {}), ...(str(p, "password") ? { password: str(p, "password") } : {}) } });
     if (has(p, "json")) return json(r);
     return log(r.url);

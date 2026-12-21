@@ -3,6 +3,7 @@
 import { apps, login, logout, org, whoami } from "./commands/account";
 import { apiCmd } from "./commands/api";
 import { ci } from "./commands/ci";
+import { completion } from "./commands/completion";
 import { mcp, token } from "./commands/mcp";
 import { update } from "./commands/update";
 import { cron } from "./apps/cron";
@@ -51,6 +52,7 @@ Apps
   api                   any app's API                                    vall api tasks GET /tasks -q status=Review
 
 Other
+  completion            shell completion (bash, zsh, fish)                source <(vall completion bash)
   update                install the latest vall
   version               print the version
 
@@ -59,8 +61,8 @@ CI: vall login --oidc (or --oidc on one command): the pipeline's identity token,
 Servers: VALL_API_KEY (or VALL_<APP>_API_KEY), an API key from the app's settings; it belongs to one org and app.
 Docs: https://vall.fyi/docs/platform/cli`;
 
-const COMMANDS: Record<string, (argv: string[]) => Promise<unknown>> = {
-  login, logout: () => logout(), whoami, ci, org, orgs: (a) => org(["list", ...a]), apps, api: apiCmd, update, token, mcp,
+export const COMMANDS: Record<string, (argv: string[]) => Promise<unknown>> = {
+  login, logout, whoami, ci, org, orgs: (a) => org(["list", ...a]), apps, api: apiCmd, update, token, mcp, completion,
   cron, env, files, flags, hooks, links, monitor, notify, pass, pilot, review, shots, tasks,
   version: async () => log(VERSION), help: async () => log(HELP),
 };

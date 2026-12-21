@@ -147,3 +147,23 @@ test("monitor apply: YAML list or {checks}, snake_case to camelCase", () => {
   expect(() => checksOf([{ url: "x" }])).toThrow("needs a name");
   expect(() => checksOf("x")).toThrow();
 });
+
+test("completion: every command is in it; bash/zsh/fish scripts parse", async () => {
+  const { COMMANDS } = await import("../src/main");
+  const { SUBS, script } = await import("../src/commands/completion");
+  expect(Object.keys(SUBS).sort()).toEqual(Object.keys(COMMANDS).sort());
+  for (const sh of ["bash", "zsh", "fish"]) {
+    if (!Bun.which(sh)) continue;
+    const r = Bun.spawnSync([sh, "-n"], { stdin: new TextEncoder().encode(script(sh)) });
+    expect(`${sh}: ${r.stderr.toString()}`).toBe(`${sh}: `);
+  }
+  // bash: subcommands after a command, files after that
+  if (Bun.which("bash")) {
+    const run = (line: string) => Bun.spawnSync(["bash", "-c", `${script("bash")}\nCOMP_WORDS=(${line}); COMP_CWORD=$((\${#COMP_WORDS[@]}-1)); _vall; echo "\${COMPREPLY[*]}"`]).stdout.toString().trim();
+    expect(run(`vall en ""`).length).toBe(0); // unknown command: nothing (default completion)
+    expect(run(`vall en`)).toBe("env");
+    expect(run(`vall env se`)).toBe("set seal");
+    expect(run(`vall files up`)).toBe("upload");
+    expect(run(`vall --js`)).toBe("--json");
+  }
+});

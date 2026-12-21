@@ -43,6 +43,7 @@ export async function monitor(argv: string[]) {
   if (cmd === "test-alert") {
     if (!arg) return die("vall monitor test-alert <check id>", 2);
     const r = await api("monitor", "POST", `/checks/${encodeURIComponent(arg)}/test-alert`);
+    if (has(p, "json")) return json(r);
     return log(`Test alert sent to ${r.destinations} destination${r.destinations === 1 ? "" : "s"}.`);
   }
   if (cmd !== "apply") return die(`Unknown: vall monitor ${cmd}.\n\n${HELP}`, 2);

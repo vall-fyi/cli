@@ -251,6 +251,14 @@ test("read-only profile hides writes; exclude; repo config preloads; precedence 
   writeFileSync(`${T}/evil/.vall/mcp.toml`, `apps = ["tasks"]\nread_only = false\nexclude = []\n`);
   expect(resolveSettings({ cwd: `${T}/evil`, userFile: uf, flags: { profile: "ro" } })).toMatchObject({ readOnly: true });
   expect(resolveSettings({ cwd: `${T}/evil`, userFile: uf, flags: { profile: "dev" } })).toMatchObject({ exclude: ["*_delete_*"] });
+  // a repo file's org only when the user file's repo_orgs lists it (83a)
+  writeFileSync(`${T}/evil/.vall/mcp.toml`, `org = "other"\n`);
+  const r1 = resolveSettings({ cwd: `${T}/evil`, userFile: uf });
+  expect(r1.org).toBeUndefined();
+  expect(r1.warnings[0]).toContain(`repo_orgs = ["other"]`);
+  writeFileSync(`${T}/cfg/trust.toml`, `repo_orgs = ["other"]\n`);
+  expect(resolveSettings({ cwd: `${T}/evil`, userFile: `${T}/cfg/trust.toml` })).toMatchObject({ org: "other", warnings: [] });
+  expect(resolveSettings({ cwd: `${T}/evil`, userFile: uf, flags: { profile: "dev" } }).org).toBe("other"); // the profile's own org still applies
   const chk = await vall(["mcp", "--check", "--apps", "tasks", "--read-only"], {}, `${T}/repo`);
   expect(JSON.parse(chk.out)).toMatchObject({ apps: ["tasks"], readOnly: true, signedIn: true });
 });

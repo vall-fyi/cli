@@ -41,7 +41,9 @@ Docs: https://vall.fyi/docs/platform/cli
 | `tasks` | `projects list my show add move assign comment done` |
 | `update` | the latest vall: through npm / bun when installed that way, else the release binary (checksum verified) |
 
-Every command takes `--json` for raw output. Exit codes: 0 ok, 1 error, 2 usage, 3 still running after `--timeout` (review), 4 not signed in / not allowed. `-o -` (files get, shots, api) writes to stdout. `VALL_DEBUG=1` prints the stack of an unexpected error.
+Every command takes `--json` for raw output, write commands too (`env set`, `files rm`, `org use`, `pass edit`… print the
+result as JSON instead of a sentence). Shell completion: `source <(vall completion bash)` (or `zsh`; fish:
+`vall completion fish > ~/.config/fish/completions/vall.fish`). Exit codes: 0 ok, 1 error, 2 usage, 3 still running after `--timeout` (review), 4 not signed in / not allowed. `-o -` (files get, shots, api) writes to stdout. `VALL_DEBUG=1` prints the stack of an unexpected error.
 
 The per-app CLIs (hooks.mjs, shots.mjs, pass.js, flags.mjs / the `vall-flags` npm bin, Pilot's `pilot`, the Go
 `vall-env`) are gone; their commands are all here.
@@ -76,7 +78,9 @@ org = "acme"
 **Per repo:** `.vall/mcp.toml` (the nearest one walking up from the cwd) takes the same keys plus `profile = "dev"`; its apps
 are loaded at start. Precedence per setting: flags (`--profile`, `--apps a,b`, `--read-only`, `--org`) > `.vall/mcp.toml` >
 profile > explore default, except `read_only` and `exclude`, which add up: a repo file can't turn off your profile's `read_only`
-or drop its excludes. The explore tools are always there. `vall mcp --check` prints what it would start with.
+or drop its excludes. A repo file's `org` is used only when your own `mcp.toml` lists it at the top, `repo_orgs = ["acme"]`;
+otherwise `vall mcp` says so on stderr and stays in your org (a cloned repo can't move the agent into another of your orgs).
+The explore tools are always there. `vall mcp --check` prints what it would start with.
 
 Apps without an MCP endpoint are listed by `vall_apps` as REST-only (`vall api <app>`).
 

@@ -1,7 +1,18 @@
 # Changelog
 
-## Unreleased
+## 0.5.0 (2026-12-21)
 
+- `vall completion bash|zsh|fish`: shell completion for commands and their subcommands (files after that). bash:
+  `source <(vall completion bash)`; zsh: `source <(vall completion zsh)` after compinit; fish:
+  `vall completion fish > ~/.config/fish/completions/vall.fish`.
+- `--json` on write commands: `env set|unset|seal|get|import`, `env personal set|rm`, `env required add|rm`, `files get|rm`,
+  `monitor test-alert`, `shots <url>`, `pass edit|rm|share|role|unshare`, `links export -o`, `cron sync --apply`,
+  `ci on|off|repin|rm`, `hooks replay`, `login`, `logout` and `org use` print the result as JSON instead of a sentence.
+- `vall mcp`: a repo's `.vall/mcp.toml` can no longer pick the org on its own. Its `org` is used only when your own
+  `mcp.toml` lists it at the top: `repo_orgs = ["acme"]`; otherwise `vall mcp` says so on stderr (and in `--check`) and stays
+  in your org. Before, a cloned repo could move the agent into any other org you belong to.
+- Numbers are sent as numbers: `vall files upload` (size) and `vall files request --max-files` sent text, which the APIs now
+  refuse; `vall links shorten --max-clicks 10x` and `vall cron sync --grace 1m` are usage errors (they sent no limit).
 - `vall files ls --folder <id>` lists only that folder's own files, `--folder root` only top-level ones (an empty or malformed `--folder` is refused instead of listing every file); `--all` follows every page (before: the first 100 only, silently). The `files_list_files` MCP tool takes `folder` too (from Files).
 
 - `--org` after `--` belongs to the command being run: `vall env run -- deploy --org acme` and `vall cron exec job -- … --org x` passed the command nothing (vall took it as its own org). Same in `vall-env`. `--org --json` (no handle) is refused.
