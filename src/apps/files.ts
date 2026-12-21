@@ -208,7 +208,7 @@ export async function files(argv: string[]) {
   }
   if (cmd === "request") {
     const name = args.join(" ").trim() || die("vall files request <name>", 2);
-    const r = await api("files", "POST", "/api/requests", { body: { name, ...(str(p, "expires") ? { expires: str(p, "expires") } : {}), ...(str(p, "max-files") ? { max_files: str(p, "max-files") } : {}),
+    const r = await api("files", "POST", "/api/requests", { body: { name, ...(str(p, "expires") ? { expires: str(p, "expires") } : {}), ...(str(p, "max-files") ? { max_files: /^\d+$/.test(str(p, "max-files")!) ? Number(str(p, "max-files")) : die("--max-files is a whole number", 2) } : {}),
       ...(str(p, "message") ? { message: str(p, "message") } : {}), ...(str(p, "password") ? { password: str(p, "password") } : {}) } });
     if (has(p, "json")) return json(r);
     return log(r.url);
