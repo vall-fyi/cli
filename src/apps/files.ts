@@ -89,7 +89,7 @@ export async function uploadFile(path: string, o: { expires?: string; max?: stri
       catch { info("That upload is gone; starting over."); save(null); s = undefined; }
     }
     if (!s) {
-      const r = await call("POST", "/api/direct", { name, size: String(size), ...opts }).catch((e) => { if (e.status === 501) return null; throw e; });
+      const r = await call("POST", "/api/direct", { name, size, ...opts }).catch((e) => { if (e.status === 501) return null; throw e; });
       if (r) { s = { mode: "direct", id: r.id, partSize: r.partSize, done: [], created: Date.now() }; save(s); for (const p of r.parts) urls[p.n] = p.url; }
     }
     if (s?.mode === "direct") {
@@ -122,7 +122,7 @@ export async function uploadFile(path: string, o: { expires?: string; max?: stri
     const st2 = await call("GET", `/api/uploads/${s.id}`).catch(() => null);
     if (st2?.parts) { for (const p of st2.parts) have.set(p.n, p.size); resuming(have.size); } else { save(null); s = undefined; }
   }
-  if (!s) { const r = await call("POST", "/api/uploads", { name, size: String(size), ...opts }); s = { mode: "chunked", id: r.id, done: [], created: Date.now() }; save(s); }
+  if (!s) { const r = await call("POST", "/api/uploads", { name, size, ...opts }); s = { mode: "chunked", id: r.id, done: [], created: Date.now() }; save(s); }
   let sent = 0;
   for (const n of partsOf(size, CHUNK_)) {
     const blob = file.slice((n - 1) * CHUNK_, Math.min(n * CHUNK_, size));
