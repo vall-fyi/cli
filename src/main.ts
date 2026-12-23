@@ -20,7 +20,7 @@ import { review } from "./apps/review";
 import { shots } from "./apps/shots";
 import { tasks } from "./apps/tasks";
 import { crashed, takeOidcFlag, takeOrgFlag, UsageError } from "./core/args";
-import { CliError, info, log } from "./core/out";
+import { CliError, finish, info, log } from "./core/out";
 import { VERSION } from "./version";
 
 const HELP = `vall ${VERSION}: one command line for every vAll app
@@ -89,4 +89,4 @@ export async function main(argv: string[]) {
   }
 }
 
-if (import.meta.main) process.exit(await main(process.argv.slice(2)));
+if (import.meta.main) await finish(await main(process.argv.slice(2)));

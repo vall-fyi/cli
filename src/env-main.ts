@@ -6,7 +6,7 @@
 // Credentials: --oidc in CI (no secret at all), VALL_ENV_API_KEY or VALL_API_KEY (no login, no keychain needed), else the session `vall login` left.
 import { env } from "./apps/env";
 import { crashed, takeOidcFlag, takeOrgFlag, UsageError } from "./core/args";
-import { CliError, info, log } from "./core/out";
+import { CliError, finish, info, log } from "./core/out";
 import { VERSION } from "./version";
 
 export async function main(argv: string[]) {
@@ -26,4 +26,4 @@ export async function main(argv: string[]) {
 }
 
 // import.meta.main is Bun's; under Node the bundle is always the entry point.
-if ((import.meta as any).main !== false) main(process.argv.slice(2)).then((code) => process.exit(code));
+if ((import.meta as any).main !== false) main(process.argv.slice(2)).then(finish);

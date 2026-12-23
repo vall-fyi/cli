@@ -129,3 +129,15 @@ test("hooks listen --forward localhost:PORT/path (no scheme) reaches the local s
   expect(seen).toContain("POST /webhooks");
   expect((await vall(["hooks", "listen", "hk_t", "--forward", "ftp://x"])).code).toBe(2);
 });
+
+test("output over 64 KB arrives whole when piped, also to a slow reader; a reader that stops early ends the command", async () => {
+  const data = Array.from({ length: 3000 }, (_, i) => ({ key: `WEB-${i}`, status: "To do", priority: "none", title: "x".repeat(80) }));
+  const srv = Bun.serve({ port: 0, fetch: () => Response.json({ data }) });
+  const run = async (cmd: string) => { const p = Bun.spawn(["timeout", "20", "bash", "-c", `set -o pipefail; ${cmd}`], { env: { PATH: process.env.PATH!, HOME: "/nonexistent", VALL_CONFIG_DIR: "/nonexistent", VALL_TASKS_URL: `http://localhost:${srv.port}`, VALL_TASKS_API_KEY: "vk_test",
+    V: `bun --env-file=/dev/null ${import.meta.dir}/../src/main.ts tasks list` }, stdout: "pipe", stderr: "pipe" }); const out = await new Response(p.stdout).text(); return { code: await p.exited, out }; };
+  try {
+    for (const reader of ["cat", "(sleep 1; cat)"]) { const r = await run(`$V --json | ${reader}`); expect(r.code).toBe(0); expect(JSON.parse(r.out).length, reader).toBe(3000); }
+    expect((await run(`$V | (sleep 1; cat)`)).out.trim().split("\n").length).toBe(3001); // the table, many small writes
+    const cut = await run(`$V --json | head -n 1`); expect(cut.out).toBe("[\n"); expect(cut.code).not.toBe(124); // 124: still waiting
+  } finally { srv.stop(true); }
+}, 60_000);
