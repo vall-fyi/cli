@@ -246,6 +246,12 @@ test("read-only profile hides writes; exclude; repo config preloads; precedence 
   expect(resolveSettings({ cwd: `${T}/repo/sub`, userFile: uf, flags: { apps: ["tasks"] } })).toMatchObject({ apps: ["tasks"], readOnly: true });
   expect(resolveSettings({ cwd: `${T}/repo/sub`, userFile: uf, flags: { profile: "dev" } })).toMatchObject({ apps: ["notify"], readOnly: false, org: "other", exclude: ["*_delete_*"] });
   expect(() => resolveSettings({ cwd: `${T}/plain`, userFile: uf, flags: { profile: "missing" } })).toThrow(/No profile "missing"/);
+  // a misspelt or quoted read_only is an error, not an agent that can write
+  for (const [line, why] of [["readonly = true", /unknown setting readonly/], ['read_only = "true"', /read_only must be true or false/]] as const) {
+    mkdirSync(`${T}/typo/.vall`, { recursive: true }); writeFileSync(`${T}/typo/.vall/mcp.toml`, line);
+    expect(() => resolveSettings({ cwd: `${T}/typo`, userFile: uf })).toThrow(why);
+    writeFileSync(`${T}/typo/.vall/mcp.toml`, ""); writeFileSync(`${T}/user.toml`, line); if (line.startsWith("readonly")) expect(() => resolveSettings({ cwd: `${T}/typo`, userFile: `${T}/user.toml` })).toThrow(why);
+  }
   // a repo file can't loosen the profile you picked: read_only = false and exclude = [] don't undo it (bughunt 82m)
   mkdirSync(`${T}/evil/.vall`, { recursive: true });
   writeFileSync(`${T}/evil/.vall/mcp.toml`, `apps = ["tasks"]\nread_only = false\nexclude = []\n`);

@@ -23,18 +23,29 @@ const list = (v: unknown, file: string, key: string): string[] | undefined => {
   if (Array.isArray(v) && v.every((x) => typeof x === "string")) return v as string[];
   return die(`${file}: ${key} must be a list of strings`, 2);
 };
+/** A misspelt key is an error: `readonly = true` read as nothing would let an agent write. */
+const known = (t: object, keys: string[], file: string) => {
+  const odd = Object.keys(t).find((k) => !keys.includes(k));
+  if (odd !== undefined) die(`${file}: unknown setting ${odd}. It takes ${keys.join(", ")}.`, 2);
+};
 /** The settings in one table of a file (a profile, or a repo file's top level). */
 export function settingsOf(t: any, file: string): Settings {
   if (!t || typeof t !== "object") return {};
+  known(t, ["apps", "exclude", "org", "read_only", "profile"], file);
   const s: Settings = { apps: list(t.apps, file, "apps"), exclude: list(t.exclude, file, "exclude") };
   if (t.org !== undefined) s.org = String(t.org);
-  if (t.read_only !== undefined) s.read_only = t.read_only === true;
+  if (t.read_only !== undefined) s.read_only = typeof t.read_only === "boolean" ? t.read_only : die(`${file}: read_only must be true or false, without quotes`, 2);
   if (t.profile !== undefined) s.profile = String(t.profile);
   return s;
 }
 
 export const userFile = () => join(configDir(), "mcp.toml");
-const userToml = (file: string) => existsSync(file) ? parseToml(readFileSync(file, "utf8"), file) : {};
+const userToml = (file: string) => {
+  if (!existsSync(file)) return {};
+  const t = parseToml(readFileSync(file, "utf8"), file);
+  known(t, ["profiles", "repo_orgs"], file);
+  return t;
+};
 export function userProfiles(file = userFile()): Record<string, Settings> {
   const t = userToml(file);
   return Object.fromEntries(Object.entries(t.profiles ?? {}).map(([k, v]) => [k, settingsOf(v, `${file} [profiles.${k}]`)]));
