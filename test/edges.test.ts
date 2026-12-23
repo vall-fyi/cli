@@ -8,7 +8,7 @@ import { takeOrgFlag } from "../src/core/args";
 import { uploadFile } from "../src/apps/files";
 
 const ROOT = join(import.meta.dir, "..");
-const seen: string[] = [];
+const seen: string[] = [], cuts: string[] = [];
 const srv = Bun.serve({
   port: 0,
   fetch(req) {
@@ -19,6 +19,10 @@ const srv = Bun.serve({
     if (u.pathname === "/api/v1/endpoints/hk_t/stream") return new Response(new ReadableStream({ start(c) {
       c.enqueue(new TextEncoder().encode(`event: ready\ndata: {"name":"t","url":"u"}\n\nevent: request\ndata: ${JSON.stringify({ id: "r1", method: "POST", path: "/", headers: [], bodyBase64: "" })}\n\n`));
     } }), { headers: { "content-type": "text/event-stream" } });
+    if (u.pathname === "/api/v1/endpoints/hk_cut/stream") { // cut after each request, as a deploy does
+      cuts.push(u.search);
+      return new Response(`event: request\ndata: ${JSON.stringify({ id: String(70 + cuts.length), method: "POST", path: "/", headers: [], bodyBase64: "" })}\n\n`, { headers: { "content-type": "text/event-stream" } });
+    }
     if (u.pathname === "/api/v1/links") return Response.json({ data: [{ shortUrl: "s", destinationUrl: "d", clicks: 0, status: "live" }], nextCursor: null });
     return Response.json({ ok: true });
   },
@@ -62,6 +66,12 @@ test("files get without -o never replaces a file here (the uploader chose the na
   expect((await vall(["files", "get", "7", "-o", "a.bin"])).code).toBe(0); // said so: replaced
   const src = await Bun.file(join(ROOT, "src/apps/pass.ts")).text();
   expect(src.match(/all\("pass", "\/items"[^)]*\)/g)).toEqual(['all("pass", "/items", {}, Infinity)', 'all("pass", "/items", {}, Infinity)']);
+});
+test("hooks tail asks for what came in while it was reconnecting", async () => {
+  const p = Bun.spawn(["bun", join(ROOT, "src/main.ts"), "hooks", "tail", "hk_cut"], { env: { ...env, VALL_HOOKS_URL: `http://localhost:${srv.port}` }, cwd: cfg, stdout: "ignore", stderr: "ignore" });
+  for (let i = 0; i < 80 && cuts.length < 2; i++) await Bun.sleep(50);
+  p.kill(); await p.exited;
+  expect(cuts.slice(0, 2)).toEqual(["", "?after=71"]);
 });
 test("-o - writes the download to stdout and nothing else", async () => {
   const f = await vall(["files", "get", "7", "-o", "-"]);

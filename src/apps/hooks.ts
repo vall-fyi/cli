@@ -120,8 +120,10 @@ export async function hooks(argv: string[]) {
     if (!respond) process.stdout.write(out);
     await answer(r, { status: code === 0 ? 200 : 500, headers: { "content-type": "text/plain; charset=utf-8" }, body: out.toString("base64"), bodyEncoding: "base64" });
   }
+  // The last request each endpoint gave, so a reconnect first gets what came in meanwhile (every Hooks deploy cuts the stream).
+  const last = new Map<string, string>();
   async function stream(ep: string, target: string | undefined) {
-    const res = await request("hooks", "GET", `/endpoints/${ep}/stream`, { headers: { accept: "text/event-stream" } });
+    const res = await request("hooks", "GET", `/endpoints/${ep}/stream${last.has(ep) ? `?after=${last.get(ep)}` : ""}`, { headers: { accept: "text/event-stream" } });
     if ([401, 403, 404].includes(res.status)) die(await errorText("hooks", res), 4);
     if (!res.ok || !res.body) throw new Error(`stream: HTTP ${res.status}`);
     const dec = new TextDecoder();
@@ -132,6 +134,7 @@ export async function hooks(argv: string[]) {
         const block = buf.slice(0, i);
         buf = buf.slice(i + 2);
         const ev = /^event: ?(.*)$/m.exec(block)?.[1], data = block.split("\n").filter((l) => l.startsWith("data:")).map((l) => l.slice(5).replace(/^ /, "")).join("\n");
+        if (ev === "request") last.set(ep, (JSON.parse(data) as Req).id);
         if (ev === "ready") {
           const x = JSON.parse(data);
           const hold = respond ? (x.holdSeconds ? `, answering senders (waits ${x.holdSeconds} s)` : "\n  --respond needs \"Wait for a live response\" set on the endpoint") : "";
