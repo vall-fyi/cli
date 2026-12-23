@@ -6,14 +6,17 @@ import { die, info, json, log, table } from "../core/out";
 const HELP = `vall tasks <command>
 
   projects                                  projects (key, name, open tasks)
-  list [-p KEY] [--status s] [--assignee me|…] [--label l] [--q text] [--done] [--limit N]
+  list [-p KEY] [--status s] [--assignee me|…] [--label l] [--q text] [--done] [--archived] [--limit N]
   my                                        open tasks assigned to you
   show <KEY-N>                              one task with description, checklist and comments
   add -p KEY <title> [--status s] [--assignee me] [--priority p] [--label l …] [--due YYYY-MM-DD] [--description md]
   move <KEY-N> <status> [--position top|bottom]
   assign <KEY-N> <me|member|agent:name|"">
   comment <KEY-N> <text>
-  done <KEY-N>                              move to the project's done column`;
+  done <KEY-N>                              move to the project's done column
+  archive <KEY-N>                           off the board and lists; search and its key still find it
+  archive -p KEY [--status s]               every finished task of a project (or of one done column)
+  restore <KEY-N>                           bring an archived task back`;
 const who = (a: any) => (a ? a.name ?? a.id : "");
 const row = (t: any) => [t.key, t.status, t.priority === "none" ? "" : t.priority, who(t.assignee), t.dueOn ?? "", t.title];
 const HEAD = ["TASK", "STATUS", "PRIORITY", "ASSIGNEE", "DUE", "TITLE"];
@@ -21,7 +24,7 @@ const HEAD = ["TASK", "STATUS", "PRIORITY", "ASSIGNEE", "DUE", "TITLE"];
 /** `vall tasks show` as text: header, description, checklist items, comments (the API's checklist is a {done, total} summary;
  *  the items are checklistItems; looping over the summary threw "not iterable" for every task). */
 export function showText(t: any): string {
-  const out = [`${t.key}  ${t.title}\n${t.status}${t.priority !== "none" ? ` · ${t.priority}` : ""}${t.assignee ? ` · ${who(t.assignee)}` : ""}${t.dueOn ? ` · due ${t.dueOn}` : ""}${t.labels?.length ? ` · ${t.labels.map((l: any) => l.name).join(", ")}` : ""}\n${t.url ?? ""}`];
+  const out = [`${t.key}  ${t.title}\n${t.status}${t.priority !== "none" ? ` · ${t.priority}` : ""}${t.assignee ? ` · ${who(t.assignee)}` : ""}${t.dueOn ? ` · due ${t.dueOn}` : ""}${t.labels?.length ? ` · ${t.labels.map((l: any) => l.name).join(", ")}` : ""}${t.archivedAt ? " · archived" : ""}\n${t.url ?? ""}`];
   if (t.description) out.push(`\n${t.description}`);
   for (const c of t.checklistItems ?? []) out.push(`${c.done ? "[x]" : "[ ]"} ${c.text}`);
   for (const c of Array.isArray(t.comments) ? t.comments : []) out.push(`\n— ${c.author?.name ?? who(c.author)} ${String(c.createdAt ?? "").slice(0, 16).replace("T", " ")}\n${c.body}`);
@@ -30,11 +33,11 @@ export function showText(t: any): string {
 /** `vall tasks list` flags → GET /tasks query. --done means done tasks only (the API's done=done; "true" was ignored). */
 export function listQuery(p: ReturnType<typeof parse>) {
   return { project: str(p, "project"), status: str(p, "status"), assignee: str(p, "assignee"), label: p.multi.label?.join(","), q: str(p, "q"),
-    priority: str(p, "priority"), done: has(p, "done") ? "done" : undefined, limit: str(p, "limit") ?? 50 };
+    priority: str(p, "priority"), done: has(p, "done") ? "done" : undefined, archived: has(p, "archived") ? "true" : undefined, limit: str(p, "limit") ?? 50 };
 }
 
 export async function tasks(argv: string[]) {
-  const p = parse(argv, { bool: ["done"], multi: ["label"], alias: { p: "project", n: "limit" } });
+  const p = parse(argv, { bool: ["done", "archived"], multi: ["label"], alias: { p: "project", n: "limit" } });
   const [cmd, a, ...more] = p._;
   if (has(p, "help") || !cmd) return log(HELP);
   const out = (x: unknown, text: () => void) => (has(p, "json") ? json(x) : text());
@@ -83,6 +86,19 @@ export async function tasks(argv: string[]) {
       if (!doneCol) return die(`${t.projectKey} has no done column.`);
       const r = await api("tasks", "POST", `/tasks/${enc(a)}/move`, { body: { status: doneCol.id } });
       return out(r, () => log(`${a} → ${doneCol.name}`));
+    }
+    case "archive": {
+      const project = str(p, "project");
+      if (!a === !project) return die("vall tasks archive <KEY-N>, or: vall tasks archive -p <KEY> [--status s]", 2); // one or the other, never both
+      if (a) { const t = await api("tasks", "POST", `/tasks/${enc(a)}/archive`, { body: {} }); return out(t, () => log(`${t.key} archived`)); }
+      if (has(p, "status") && !str(p, "status")?.trim()) return die("--status is empty: name a done column, or leave it out for all of them.", 2);
+      const r = await api("tasks", "POST", `/projects/${enc(project!)}/archive`, { body: { status: str(p, "status") } });
+      return out(r, () => log(`${r.archived} archived${r.kept ? `, ${r.kept} kept: open sub-tasks` : ""}`));
+    }
+    case "restore": case "unarchive": {
+      if (!a) return die("vall tasks restore <KEY-N>", 2);
+      const t = await api("tasks", "POST", `/tasks/${enc(a)}/unarchive`, { body: {} });
+      return out(t, () => log(`${t.key} restored to ${t.status}`));
     }
     case "assign": {
       if (!a || more.length === 0) return die('vall tasks assign <KEY-N> <me|member|agent:name|"">', 2);

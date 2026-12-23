@@ -12,3 +12,18 @@ test("tasks list: --done asks for done tasks; every --label is sent", () => {
   const q = listQuery(parse(["list", "-p", "WEB", "--done", "--label", "a", "--label", "b"], { bool: ["done"], multi: ["label"], alias: { p: "project", n: "limit" } }));
   expect(q).toMatchObject({ project: "WEB", done: "done", label: "a,b", limit: 50 });
 });
+test("tasks archive and restore: one task or a whole project, never by accident", async () => {
+  const seen: string[] = [];
+  const srv = Bun.serve({ port: 0, fetch: async (r) => { const u = new URL(r.url); seen.push(`${r.method} ${u.pathname}${u.search} ${await r.text()}`.trim());
+    return Response.json(u.pathname.includes("/projects/") ? { archived: 3, kept: 1 } : u.pathname.endsWith("/tasks") ? { data: [] } : { key: "WEB-1", status: "Done" }); } });
+  const vall = async (...a: string[]) => { seen.length = 0;
+    const p = Bun.spawn(["bun", "--env-file=/dev/null", `${import.meta.dir}/../src/main.ts`, "tasks", ...a], { env: { PATH: process.env.PATH!, HOME: "/nonexistent", VALL_CONFIG_DIR: "/nonexistent", VALL_TASKS_URL: `http://localhost:${srv.port}`, VALL_TASKS_API_KEY: "vk_test" }, stdout: "pipe", stderr: "pipe" });
+    return { code: await p.exited, out: (await new Response(p.stdout).text()).trim(), seen: [...seen] }; };
+  try {
+    expect(await vall("archive", "WEB-1")).toEqual({ code: 0, out: "WEB-1 archived", seen: ["POST /api/v1/tasks/WEB-1/archive {}"] });
+    expect(await vall("restore", "WEB-1")).toEqual({ code: 0, out: "WEB-1 restored to Done", seen: ["POST /api/v1/tasks/WEB-1/unarchive {}"] });
+    expect(await vall("archive", "-p", "WEB", "--status", "Won't do")).toEqual({ code: 0, out: "3 archived, 1 kept: open sub-tasks", seen: [`POST /api/v1/projects/WEB/archive {"status":"Won't do"}`] });
+    expect((await vall("list", "-p", "WEB", "--archived")).seen[0]).toContain("archived=true");
+    for (const bad of [["archive"], ["archive", "WEB-1", "-p", "WEB"], ["archive", "-p", "WEB", "--status", ""], ["restore"]]) expect(await vall(...bad)).toMatchObject({ code: 2, seen: [] });
+  } finally { srv.stop(true); }
+});
