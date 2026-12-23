@@ -343,9 +343,10 @@ try {
       await page.goto(`${base}/settings/api-keys`);
       const row = page.locator("tr[data-key]", { hasText: "E2E CLI " }).first();
       if (!(await row.count())) break;
+      const id = await row.getAttribute("data-key");
       await row.locator("form[action$='/revoke'] button").click();
       await page.locator("vall-dialog dialog[open] button.ok").click();
-      await page.waitForURL(/msg=/, { timeout: 10_000 });
+      await page.locator(`tr[data-key="${id}"]`).waitFor({ state: "detached", timeout: 10_000 });
       n++;
     }
     return n;
