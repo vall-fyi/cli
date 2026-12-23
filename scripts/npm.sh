@@ -10,6 +10,7 @@ REL=dist/release NPM=dist/npm
 rm -rf "$NPM" && mkdir -p "$NPM"
 deps="{}"
 for f in "$REL"/vall-{linux,darwin,windows}-*; do
+  [ -e "$f" ] || continue # built for fewer platforms (TARGETS)
   t=$(basename "$f"); t=${t#vall-}; t=${t%.exe}; os=${t%-*}; arch=${t#*-}
   nos=$([ "$os" = windows ] && echo win32 || echo "$os")
   d="$NPM/cli-$t"; mkdir -p "$d/bin"
