@@ -137,6 +137,7 @@ export async function hooks(argv: string[]) {
         if (ev === "request") last.set(ep, (JSON.parse(data) as Req).id);
         if (ev === "ready") {
           const x = JSON.parse(data);
+          if (x.lastId && !last.has(ep)) last.set(ep, x.lastId); // cut before its first request: nothing missed either
           const hold = respond ? (x.holdSeconds ? `, answering senders (waits ${x.holdSeconds} s)` : "\n  --respond needs \"Wait for a live response\" set on the endpoint") : "";
           info(cmd === "tail" ? `Tailing ${x.name} (${x.url})` : cmd === "exec" ? `Running ${run!.join(" ")} for each request to ${x.name} (${x.url})${hold}` : `Listening on ${x.name} (${x.url}) → ${target}${hold}`);
         } else if (ev === "request" && cmd === "tail") {
