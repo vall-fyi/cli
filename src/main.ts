@@ -4,6 +4,7 @@ import { apps, login, logout, org, whoami } from "./commands/account";
 import { apiCmd } from "./commands/api";
 import { ci } from "./commands/ci";
 import { completion } from "./commands/completion";
+import { feedback } from "./commands/feedback";
 import { mcp, token } from "./commands/mcp";
 import { update } from "./commands/update";
 import { cron } from "./apps/cron";
@@ -53,6 +54,7 @@ Apps
 
 Other
   completion            shell completion (bash, zsh, fish)                source <(vall completion bash)
+  feedback              tell us what is broken or missing                vall feedback "I can't rename a layer" --app image
   update                install the latest vall
   version               print the version
 
@@ -62,7 +64,7 @@ Servers: VALL_API_KEY (or VALL_<APP>_API_KEY), an API key from the app's setting
 Docs: https://vall.fyi/docs/platform/cli`;
 
 export const COMMANDS: Record<string, (argv: string[]) => Promise<unknown>> = {
-  login, logout, whoami, ci, org, orgs: (a) => org(["list", ...a]), apps, api: apiCmd, update, token, mcp, completion,
+  login, logout, whoami, ci, org, orgs: (a) => org(["list", ...a]), apps, api: apiCmd, feedback, update, token, mcp, completion,
   cron, env, files, flags, hooks, links, monitor, notify, pass, pilot, review, shots, tasks,
   version: async () => log(VERSION), help: async () => log(HELP),
 };

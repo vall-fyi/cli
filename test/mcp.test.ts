@@ -4,6 +4,7 @@ import { afterAll, beforeEach, expect, test } from "bun:test";
 import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { resolveSettings, globMatch } from "../src/mcp/config";
 import { isReadOnly, toolName } from "../src/mcp/server";
+import { VERSION } from "../src/version";
 import * as PC from "../src/apps/pass/crypto";
 
 const T = `${import.meta.dir}/.tmp-mcptest-${process.pid}`;
@@ -14,7 +15,8 @@ mkdirSync(`${T}/cfg`, { recursive: true }); mkdirSync(`${T}/repo/sub/deeper`, { 
 let ttl = 3600, revoked = false, issued = 0;
 const live = new Map<string, { exp: number; org: string }>();
 const seen: string[] = []; // bearer per app call
-const calls: any[] = [];
+const calls: any[] = [], feedback: { via: string | null; body: any }[] = [];
+let fbStatus = 201;
 const ORGS: Record<string, string> = { acme: "1", other: "2" };
 const TASKS = [
   { name: "list_tasks", description: "Tasks with filters", inputSchema: { type: "object", properties: {} }, annotations: { readOnlyHint: true } },
@@ -44,6 +46,13 @@ const srv = Bun.serve({ port: 0, async fetch(req) {
     const r = passReqs.get(pr[1]!)!;
     const ans = { name: "GitHub", url: null, field: "password", value: `pw-for-${r.body.item}` };
     return j({ id: pr[1], status: "delivered", item_id: "9", sealed: await PC.sealTo(r.pk, new TextEncoder().encode(JSON.stringify(ans)) as PC.Bytes, PC.agentAad(pr[1]!, "9", r.pk)) });
+  }
+  if (u.pathname === "/api/v1/feedback" && req.method === "POST") {
+    if (!live.has(req.headers.get("authorization")?.replace(/^Bearer /, "") ?? "")) return j({ error: { code: "unauthorized", message: "no" } }, 401);
+    if (fbStatus !== 201) return j({ error: { code: "x", message: "internal words" } }, fbStatus);
+    const body = (await req.json()) as any, had = feedback.some((x) => x.body.message === body.message);
+    feedback.push({ via: req.headers.get("x-vall-via"), body });
+    return j({ num: 41, duplicate: had }, had ? 200 : 201);
   }
   if (u.pathname === "/registry.json") return j({ apps: [
     { id: "tasks", name: "Tasks", summary: "Boards and todo lists." }, { id: "notify", name: "Notify", summary: "Send notifications." },
@@ -123,7 +132,7 @@ function client(args: string[] = [], o: { cwd?: string; env?: Record<string, str
     close: async () => { p.stdin.end(); return p.exited; },
   };
 }
-const EXPLORE = ["vall_apps", "vall_find_tool", "vall_enable", "vall_disable", "vall_use_org"];
+const EXPLORE = ["vall_apps", "vall_find_tool", "vall_enable", "vall_disable", "vall_use_org", "vall_feedback"];
 
 test("naming and read-only rules", () => {
   expect(toolName("tasks", "list_tasks")).toBe("tasks_list_tasks");
@@ -339,4 +348,25 @@ test("pass_request_item: the one-time key is made here, the answer opened here; 
   expect(cli.out.trim()).toBe("pw-for-44"); // the code goes to stderr: stdout stays just the secret
   expect(c.textOf(await c.call("pass_get_agent_request", { id: "nope" }))).toContain("Unknown request");
   await c.close();
+});
+
+test("feedback: the command and the MCP tool send the same, with who sent it; 404 and 429 in plain words", async () => {
+  feedback.length = 0; fbStatus = 201;
+  let r = await vall(["feedback", "No way to rename a layer", "--app", "image", "--url", "https://image.vall.fyi/x"]);
+  expect([r.code, r.out.trim()]).toEqual([0, "Sent as #41. Thank you."]);
+  expect(feedback[0]).toEqual({ via: null, body: { message: "No way to rename a layer", app: "image", url: "https://image.vall.fyi/x", version: VERSION } });
+  r = await vall(["feedback", "No way to rename a layer", "--app", "image"]);
+  expect(r.out).toContain("Already sent today as #41");
+  expect((await vall(["feedback"])).code).toBe(2);
+  const c = client(["--read-only"]); await c.init();
+  expect(await c.names()).toContain("vall_feedback");
+  let t = await c.call("vall_feedback", { message: "tasks has no tool to archive" });
+  expect([!!t.isError, c.textOf(t)]).toEqual([false, "Sent as #41. Thank you."]);
+  expect(feedback.at(-1)).toEqual({ via: "mcp", body: { message: "tasks has no tool to archive", app: "vall", version: VERSION, agent: "test" } });
+  expect((await c.call("vall_feedback", { message: " " })).isError).toBe(true);
+  for (const [status, words] of [[404, "doesn't take feedback here yet"], [429, "enough feedback for one hour"]] as const) {
+    fbStatus = status; r = await vall(["feedback", "x"]); t = await c.call("vall_feedback", { message: "x" });
+    expect([r.code, r.err.includes(words), t.isError, c.textOf(t).includes(words), /internal words/.test(r.err + c.textOf(t))]).toEqual([1, true, true, true, false]);
+  }
+  fbStatus = 201; await c.close();
 });

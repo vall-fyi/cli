@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- `vall feedback "<text>" --app <app>` tells us what is broken or missing. Agents have the same in `vall mcp`: `vall_feedback`, always listed.
+
 ## 0.5.1 (2026-12-23)
 
 - Output over 64 KB arrives whole when it is piped into another program. Every command, `vall env export` and `vall api` too, cut it off there and still exited with 0. **If you pipe the variables of a large project, check what arrived.** Same fix in `vall-env`.
