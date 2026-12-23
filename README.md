@@ -64,7 +64,7 @@ Tools are named `<app>_<tool>` (`tasks_create_task`).
 
 **Explore mode** (default): the client sees six tools: `vall_apps` (apps with MCP tools, one line each), `vall_find_tool`
 (keyword search across every app's tools), `vall_enable` / `vall_disable` (load or unload an app's tools; the server sends
-`notifications/tools/list_changed`) `vall_use_org` (switch org) and
+`notifications/tools/list_changed`), `vall_use_org` (switch org) and
 `vall_feedback` (tell us what blocked the agent; also listed with `--read-only`). The agent loads what it needs, so the tool list stays short.
 
 **Profiles** (`~/.config/vall/mcp.toml`, i.e. the config dir):

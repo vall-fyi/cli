@@ -7,7 +7,8 @@ import { VERSION } from "../version";
 export type Feedback = { message: string; app: string; url?: string };
 /** Sends it to accounts (POST /api/v1/feedback). mcp: the name the connected agent gave itself. */
 export async function sendFeedback(f: Feedback, mcp?: { agent: string }): Promise<{ num: number; duplicate: boolean }> {
-  const res = await request("accounts", "POST", "/feedback", { body: { ...f, version: VERSION, ...(mcp?.agent ? { agent: mcp.agent } : {}) },
+  const { url, ...rest } = f; // a link's ? and # can carry a token (invites, shares, a Pass key): only the page is sent
+  const res = await request("accounts", "POST", "/feedback", { body: { ...rest, ...(url ? { url: url.split(/[?#]/)[0] } : {}), version: VERSION, ...(mcp?.agent ? { agent: mcp.agent } : {}) },
     headers: mcp ? { "x-vall-via": "mcp" } : {}, signal: AbortSignal.timeout(30_000) });
   if (res.status === 404) throw new CliError("vAll doesn't take feedback here yet. Nothing was sent; try again another day.");
   if (res.status === 429) throw new CliError("That's enough feedback for one hour (20). Nothing was sent; try again later.");

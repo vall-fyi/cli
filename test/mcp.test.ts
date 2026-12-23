@@ -363,6 +363,10 @@ test("feedback: the command and the MCP tool send the same, with who sent it; 40
   let t = await c.call("vall_feedback", { message: "tasks has no tool to archive" });
   expect([!!t.isError, c.textOf(t)]).toEqual([false, "Sent as #41. Thank you."]);
   expect(feedback.at(-1)).toEqual({ via: "mcp", body: { message: "tasks has no tool to archive", app: "vall", version: VERSION, agent: "test" } });
+  // what follows ? or # in a link can be a token (an invite, a Pass key): it stays here, in both ways in
+  await c.call("vall_feedback", { message: "link", url: "https://pass.vall.fyi/s/1?t=abc#key" });
+  await vall(["feedback", "link 2", "--url", "https://pass.vall.fyi/s/1#key"]);
+  expect(feedback.slice(-2).map((x) => x.body.url)).toEqual(["https://pass.vall.fyi/s/1", "https://pass.vall.fyi/s/1"]);
   expect((await c.call("vall_feedback", { message: " " })).isError).toBe(true);
   for (const [status, words] of [[404, "doesn't take feedback here yet"], [429, "enough feedback for one hour"]] as const) {
     fbStatus = status; r = await vall(["feedback", "x"]); t = await c.call("vall_feedback", { message: "x" });

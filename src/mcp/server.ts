@@ -76,7 +76,7 @@ export const EXPLORE: Tool[] = [
     inputSchema: { type: "object", properties: { message: { type: "string", maxLength: 5000, description: "What blocked you or what is missing" },
       app: { type: "string", description: "The app it is about (an id from vall_apps); vall for this server or all of vAll. Default: vall" },
       url: { type: "string", description: "The page it is about, if there is one" } }, required: ["message"] },
-    annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: false, title: "Send feedback about vAll" } },
+    annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: true, title: "Send feedback about vAll" } },
 ];
 
 /** MCP versions this server speaks, newest first; a client asking for another gets the newest (the spec's negotiation). */
