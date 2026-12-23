@@ -1,7 +1,7 @@
 // vall files: upload (any size: big files go up in parts and resume after a dropped connection), list, download, share links,
 // upload requests. Through Files' documented API (files.vall.fyi/openapi.json).
 import { resolve, basename } from "node:path";
-import { statSync } from "node:fs";
+import { existsSync, statSync } from "node:fs";
 import { parse, has, str, whole } from "../core/args";
 import { all, api, errorText, request } from "../core/http";
 import { readJson, writeJson } from "../core/config";
@@ -12,7 +12,8 @@ const HELP = `vall files upload <file>… [--expires 7d] [--max N] [--folder id]
 vall files ls [-q text] [--bin] [--folder id|root] [--all]
                                          your files in Files, newest first (100; --all: every page);
                                          --folder: only that folder's own files (root: top level)
-vall files get <id> [-o file|-]          download (doesn't count toward its limits); -o - writes it to stdout
+vall files get <id> [-o file|-]          download (doesn't count toward its limits); -o - writes it to stdout;
+                                         without -o an existing file is never replaced
 vall files rm <id> [--forever]           to the bin (or delete for good)
 vall files share <id>… [--expires 7d] [--max N] [--password p] [--to a@x.com,b@y.com] [--name n]
                                          a link; --to: only these people (they get it by email, open it with a code)
@@ -184,6 +185,8 @@ export async function files(argv: string[]) {
   if (cmd === "get" || cmd === "download") {
     const id = args[0] ?? die("vall files get <id> [-o file]", 2);
     const meta = await api("files", "GET", `/api/files/${id}`);
+    // the name came from whoever uploaded it: without -o it never replaces a file here (.bashrc sent through an upload request)
+    if (!str(p, "out") && (existsSync(basename(meta.name)) || /^\.{0,2}$/.test(basename(meta.name)))) return die(`${basename(meta.name) || "."} exists here: pass -o <file> to say where to save it.`, 2);
     const r = await request("files", "GET", `/api/files/${id}/download`, { headers: { accept: "application/octet-stream" } });
     if (!r.ok) return die(await errorText("files", r));
     const out = str(p, "out") ?? basename(meta.name);

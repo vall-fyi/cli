@@ -18,6 +18,17 @@ test("run --watch: a changed version restarts the command with the new values; s
   rmSync(out, { force: true });
 });
 
+test("run --watch: a change whose values couldn't be read is tried again on the next check (86-e)", async () => {
+  const out = `${import.meta.dir}/.tmp-watch2-${process.pid}`;
+  rmSync(out, { force: true });
+  let calls = 0, fetches = 0;
+  const done = watchRun(["sh", "-c", `echo "$TOKEN" >> ${out}; sleep 30`], { TOKEN: "v1" }, 100, async () => (++calls < 2 ? "A@1" : "A@2"),
+    async () => { if (++fetches === 1) throw new Error("HTTP 502"); return { TOKEN: "v2" }; }, "vall-env");
+  await Bun.sleep(1000);
+  expect(readFileSync(out, "utf8").trim().split("\n")).toEqual(["v1", "v2"]);
+  process.emit("SIGTERM" as any); await done; rmSync(out, { force: true });
+});
+
 test("run --watch: the command ending by itself ends the watch with its exit code", async () => {
   expect(await watchRun(["sh", "-c", "exit 3"], {}, 1000, async () => "x", async () => ({}), "vall-env")).toBe(3);
 });

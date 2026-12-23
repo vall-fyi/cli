@@ -54,6 +54,15 @@ test("vall api: -X wins when the path comes first", async () => {
   expect((await vall(["api", "tasks", "-X", "DELETE", "/tasks/WEB-1"])).code).toBe(0);
   expect(seen).toEqual(["DELETE /api/v1/tasks/WEB-1"]);
 });
+test("files get without -o never replaces a file here (the uploader chose the name); pass reads every page of items (86-e)", async () => {
+  await Bun.write(join(cfg, "a.bin"), "mine");
+  const r = await vall(["files", "get", "7"]);
+  expect(r.code).toBe(2); expect(r.err).toContain("a.bin exists here");
+  expect(await Bun.file(join(cfg, "a.bin")).text()).toBe("mine");
+  expect((await vall(["files", "get", "7", "-o", "a.bin"])).code).toBe(0); // said so: replaced
+  const src = await Bun.file(join(ROOT, "src/apps/pass.ts")).text();
+  expect(src.match(/all\("pass", "\/items"[^)]*\)/g)).toEqual(['all("pass", "/items", {}, Infinity)', 'all("pass", "/items", {}, Infinity)']);
+});
 test("-o - writes the download to stdout and nothing else", async () => {
   const f = await vall(["files", "get", "7", "-o", "-"]);
   expect(f.code).toBe(0);

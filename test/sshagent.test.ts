@@ -27,6 +27,8 @@ test("agent: list and sign with ed25519, ecdsa, rsa (OpenSSH checks)", async () 
       await $`rm -f ${dir}/msg.sig`;
     }
     expect(signed.length).toBe(4);
+    await Bun.write(`${dir}/notes.txt`, "keep"); // --socket <a file that isn't a socket>: refused, not deleted
+    expect(() => A.serve(`${dir}/notes.txt`, () => keys)).toThrow(/isn't a socket/); expect(await Bun.file(`${dir}/notes.txt`).text()).toBe("keep");
     // refused: a key with a passphrase; an unknown key; adding keys
     await $`ssh-keygen -q -t ed25519 -N secretpass -f ${dir}/locked`.quiet();
     expect(A.loadKey(await Bun.file(`${dir}/locked`).text())).rejects.toThrow(/passphrase/);

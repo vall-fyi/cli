@@ -14,7 +14,7 @@ const HELP = `vall pass <command>
 
 Read
   ls                                  every item as "Vault/Item"
-  get "Vault/Item" [--field name]     one field (default password; username, url, notes, totp, …)
+  get "Vault/Item" [--field name]     one field (default password; username, url, notes, totp, custom:LABEL)
   otp "Vault/Item"                    the current 2FA code
   vaults                              your vaults, with your access
   members "Vault"                     a vault's members and groups, with key fingerprints
@@ -109,7 +109,7 @@ async function session(needItems = true) {
   // Tamper protection (as the browser): the AAD names item, vault and revision; the newest revision seen here is remembered per item
   // (pass-revisions.json), and an older one served later is skipped with a warning.
   const seen = needItems ? readJson<Record<string, number>>(`pass-revisions-${account}.json`, {}) : {};
-  if (needItems) for (const i of await all("pass", "/items")) {
+  if (needItems) for (const i of await all("pass", "/items", {}, Infinity)) { // every item: a missing one would look deleted
     const v = vaults.get(i.vault_id);
     if (!v) continue;
     let d: Record<string, any>;
@@ -182,10 +182,10 @@ async function rekey(s: Session, v: Vault, remove: string[], p: ReturnType<typeo
   await checkKeys(s, keep, p);
   if (ms.groups?.some((g: any) => g.rotate_pending)) return die("A group of this vault is getting a new key. Try again after its next member unlocks Pass.");
   const raw = C.newVaultKey(), key = await C.vaultKey(raw), next = v.key_version + 1;
-  const its = (await all("pass", "/items")).filter((i: any) => i.vault_id === v.id);
+  const its = (await all("pass", "/items", {}, Infinity)).filter((i: any) => i.vault_id === v.id);
   await api("pass", "POST", `/vaults/${v.id}/rotate`, { body: { from_version: v.key_version, remove, name: await C.sealJson(key, { name: v.name }, C.nameAad(v.id)),
     members: await Promise.all(keep.map(async (m: any) => ({ user_id: m.user_id, wrapped_key: await C.sealTo(m.public_key, raw, C.vaultKeyAad(v.id, next, m.public_key)) }))),
-    groups: await Promise.all((ms.groups ?? []).map(async (g: any) => ({ group_id: g.group_id, wrapped_key: await C.sealTo(g.public_key, raw, C.vaultKeyAad(v.id, next, g.public_key)) }))),
+    groups: await Promise.all((ms.groups ?? []).map(async (g: any) => ({ group_id: g.group_id, public_key: g.public_key, wrapped_key: await C.sealTo(g.public_key, raw, C.vaultKeyAad(v.id, next, g.public_key)) }))),
     items: await Promise.all(its.map(async (i: any) => {
       const d = await C.openJson(v.key, i.data, i.bound === false ? C.itemAadV1(i.id, v.id) : C.itemAad(i.id, v.id, i.revision)).catch(() => die(`Item ${i.id} doesn't open (integrity check): nothing changed.`));
       return { id: i.id, revision: i.revision, data: await C.sealJson(key, d, C.itemAad(i.id, v.id, i.revision + 1)) };
@@ -281,6 +281,11 @@ export async function pass(argv: string[]) {
       return log((await C.totp(t)).code);
     }
     const field = str(p, "field") ?? "password";
+    if (field.startsWith("custom:")) { // the same name request and the approval page use
+      const x = (d.custom ?? []).find((c: any) => c.label === field.slice(7));
+      return x ? log(String(x.value)) : die(`That item has no field "${field.slice(7)}".`);
+    }
+    if (typeof d[field] === "object" && d[field]) return die(`${field} isn't one value: --field custom:LABEL for a custom field.`, 2);
     if (d[field] === undefined || d[field] === null || d[field] === "") return die(`That item has no ${field}.`);
     return log(String(d[field]));
   }

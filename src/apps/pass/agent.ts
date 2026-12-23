@@ -2,7 +2,7 @@
 // decrypted here at unlock and kept in this process's memory only; nothing is written to disk. Ed25519, ECDSA P-256/384 and RSA
 // (rsa-sha2-256/512) from unencrypted OpenSSH private keys (what Pass's generator makes and what Pass stores: the vault encrypts them).
 // Only list and sign are answered; adding, removing, locking and extensions are refused.
-import { chmodSync, existsSync, unlinkSync } from "node:fs";
+import { chmodSync, existsSync, lstatSync, unlinkSync } from "node:fs";
 type Bytes = Uint8Array<ArrayBuffer>;
 const S = crypto.subtle, te = new TextEncoder(), td = new TextDecoder();
 
@@ -92,7 +92,9 @@ export async function answer(keys: AgentKey[], msg: Uint8Array, onSign?: (k: Age
 
 /** Serves the agent protocol on a Unix socket (0600). Returns a stop function. */
 export function serve(path: string, keys: () => AgentKey[], onSign?: (k: AgentKey) => Promise<boolean> | boolean) {
-  if (existsSync(path)) unlinkSync(path);
+  const old = lstatSync(path, { throwIfNoEntry: false });
+  if (old && !old.isSocket()) throw new Error(`${path} exists and isn't a socket`); // --socket <a file of yours> deleted it
+  if (old) unlinkSync(path);
   const bufs = new WeakMap<object, Uint8Array>();
   const server = Bun.listen<{}>({ unix: path, socket: {
     open(s) { s.data = {}; bufs.set(s, new Uint8Array(0)); },

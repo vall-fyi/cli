@@ -18,6 +18,7 @@ async function route(req: Request) {
   if (u.pathname === "/api/v1/projects/p/envs/dev/vars" && noCache) return Response.json([{ key: "A", secret: true, value: "it's 1", version: 1 }], { headers: { "x-vall-env-cache": "off" } });
   if (u.pathname === "/api/v1/projects/p/envs/dev/vars") return j([{ key: "A", secret: true, value: u.searchParams.get("values") ? "it's 1" : undefined, version: 1 }, { key: "B", secret: false, value: "x\"y", version: 2 }]);
   if (u.pathname === "/api/v1/projects/p/envs/dev/validate") return j({ ok: false, required: ["A", "C"], missing: ["C"] });
+  if (u.pathname.startsWith("/api/v1/projects/p/envs/live/vars/")) return j({ key: "K", pending: true, request: "77", ...(req.method === "DELETE" ? { deleted: false } : {}) }, 202); // needs approval
   if (req.method === "PUT") { puts.push({ path: u.pathname, body: await req.json() }); return j({ version: 3 }); }
   return j({ error: "not found" }, 404);
 }
@@ -64,6 +65,14 @@ test("set KEY reads the value from stdin (one trailing newline dropped); bare KE
   expect([JSON.parse(one.out), JSON.parse(two.out)]).toEqual([{ version: 3 }, [{ version: 3 }, { version: 3 }]]);
 });
 
+test("an environment that needs approval: set and unset say the change waits, not that it's done (86-e)", async () => {
+  for (const cmd of [["set", "K=1"], ["set", "--dynamic", "tasks", "K"], ["unset", "K"]]) {
+    const r = await venv([...cmd, "-e", "live"]);
+    expect(r.out).toBe(""); expect(r.err).toContain("K: waiting for approval (request 77)");
+  }
+  expect(JSON.parse((await venv(["unset", "K", "-e", "live", "--json"])).out)).toEqual({ deleted: [], pending: ["K"] });
+});
+
 test("export: dotenv, shell, json, example; -o writes 0600, refuses to replace, adds to .gitignore", async () => {
   expect((await venv(["export"])).out).toBe(`A="it's 1"\nB="x\\"y"\n`);
   const sh = (await venv(["export", "-f", "shell"])).out;
@@ -83,6 +92,9 @@ test("export: dotenv, shell, json, example; -o writes 0600, refuses to replace, 
   expect((Bun.spawnSync(["stat", "-c", "%a", `${T}/repo/sub/.env.local`]).stdout.toString().trim())).toBe("600");
   expect((await venv(["export", "-o", "sub/.env.local"], { cwd: `${T}/repo` })).code).toBe(2);
   expect((await venv(["export", "-o", "sub/.env.local", "--force"], { cwd: `${T}/repo` })).code).toBe(0);
+  Bun.spawnSync(["chmod", "644", `${T}/repo/sub/.env.local`]); // a file that was readable by everyone doesn't stay so
+  await venv(["export", "-o", "sub/.env.local", "--force"], { cwd: `${T}/repo` });
+  expect((Bun.spawnSync(["stat", "-c", "%a", `${T}/repo/sub/.env.local`]).stdout.toString().trim())).toBe("600");
   expect(readFileSync(`${T}/repo/.gitignore`, "utf8")).toBe("/sub/.env.local\n"); // once
 });
 

@@ -1,5 +1,14 @@
 # Changelog
 
+## Unreleased
+
+- `vall env set` and `unset` in an environment that needs approval say the change waits for approval; they printed `KEY set (vundefined)` or `KEY deleted`. `unset --json` lists those keys under `pending`.
+- `vall env run --watch` tries again when the changed values couldn't be read; it never restarted the command for that change.
+- `vall env export -o FILE --force` makes an existing file readable only by you (it kept the old permissions).
+- `vall pass` reads every item (it stopped at 2,000, and `unshare` failed for such accounts); `get --field custom:LABEL` reads a custom field.
+- `vall files get` without `-o` never replaces a file that's already there.
+- `vall pass ssh-agent --socket PATH` refuses a path that isn't a socket (it deleted the file).
+
 ## 0.5.0 (2026-12-21)
 
 - `vall completion bash|zsh|fish`: shell completion for commands and their subcommands (files after that). bash:

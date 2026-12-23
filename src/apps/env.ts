@@ -1,6 +1,6 @@
 // vall env: variables from vAll Env into processes, CI and .env files. Ported from the Go vall-env CLI (vall-public/env-cli) and
 // the legacy envs CLI (offline cache, hidden prompt, export formats).
-import { existsSync, readFileSync, writeFileSync, appendFileSync } from "node:fs";
+import { chmodSync, existsSync, readFileSync, writeFileSync, appendFileSync } from "node:fs";
 import { spawn, type ChildProcess } from "node:child_process";
 import { dirname, join, relative, resolve } from "node:path";
 import { parse, has, str } from "../core/args";
@@ -48,6 +48,8 @@ Offline: with an API key, run and export keep an encrypted copy of the values an
 (VALL_ENV_CACHE_TTL, default 72h, 0 = off; VALL_ENV_CACHE_DIR; --no-cache).`;
 
 type Var = { key: string; secret: boolean; sealed?: boolean; value: string | null; version: number; folder?: string; personal?: number };
+/** An environment that needs approval answers a change with a request: say it waits, never that it's done. */
+const waits = (r: any, key: string) => r?.pending === true && (info(`${key}: waiting for approval (request ${r.request?.id ?? r.request ?? "?"}); nothing changed yet`), true);
 const kindOf = (v: Var) => (v.sealed ? "sealed" : v.secret ? "secret" : "config");
 const enc = encodeURIComponent;
 const list = <T>(x: any): T[] => (Array.isArray(x) ? x : x?.data ?? []);
@@ -163,7 +165,7 @@ export async function env(argv: string[], prog = "vall env") {
           body.dynamic = { app: str(p, "dynamic"), scopes: (str(p, "scopes") ?? "").split(",").map((x) => x.trim()).filter(Boolean),
             ...(m ? { ttl: Number(m[1]) * ({ s: 1, m: 60, h: 3600 } as Record<string, number>)[m[2] || "s"]! } : {}) };
           const r = await sys(() => api("env", "PUT", envPath(`/vars/${enc(a)}`), { body }));
-          if (J) done.push(r); else log(`${a} set (v${r.version}, dynamic ${str(p, "dynamic")} key)`);
+          if (J) done.push(r); else if (!waits(r, a)) log(`${a} set (v${r.version}, dynamic ${str(p, "dynamic")} key)`);
           continue;
         }
         if (str(p, "folder") !== undefined) body.folder = str(p, "folder");
@@ -173,7 +175,7 @@ export async function env(argv: string[], prog = "vall env") {
         else body.value = (await readText("-")).replace(/\r?\n$/, "");
         const key = i < 0 ? a : a.slice(0, i);
         const r = await sys(() => api("env", "PUT", envPath(`/vars/${enc(key)}`), { body }));
-        if (J) done.push(r); else log(`${key} set (v${r.version}${r.sealed ? ", sealed" : ""})`);
+        if (J) done.push(r); else if (!waits(r, key)) log(`${key} set (v${r.version}${r.sealed ? ", sealed" : ""})`);
       }
       if (J) json(done.length === 1 ? done[0] : done);
       return;
@@ -190,8 +192,13 @@ export async function env(argv: string[], prog = "vall env") {
     }
     case "unset": {
       if (!args.length) return die(`${prog} unset KEY …`, 2);
-      for (const k of args) { await sys(() => api("env", "DELETE", envPath(`/vars/${enc(k)}`))); if (!has(p, "json")) log(`${k} deleted`); }
-      if (has(p, "json")) json({ deleted: args });
+      const gone: string[] = [], pending: string[] = [];
+      for (const k of args) {
+        const r = await sys(() => api("env", "DELETE", envPath(`/vars/${enc(k)}`)));
+        (r?.pending ? pending : gone).push(k);
+        if (!has(p, "json") && !waits(r, k)) log(`${k} deleted`);
+      }
+      if (has(p, "json")) json({ deleted: gone, ...(pending.length ? { pending } : {}) });
       return;
     }
     case "pull":
@@ -214,6 +221,7 @@ export async function env(argv: string[], prog = "vall env") {
           : ks.map((k) => (fmt === "shell" ? `export ${k}=${shq(m[k]!)}` : `${k}=${quote(m[k]!)}`) + "\n").join("");
       }
       if (!out) return void process.stdout.write(text);
+      if (existsSync(out) && out !== "/dev/stdout") try { chmodSync(out, 0o600); } catch {} // mode below counts only for a new file: a 0644 .env kept being readable by everyone
       writeFileSync(out, text, { mode: 0o600 });
       if (!has(p, "no-gitignore") && fmt !== "example") gitignore(out);
       return info(`Wrote ${out}`);
@@ -348,8 +356,8 @@ export function watchRun(cmd: string[], first: Record<string, string>, everyMs: 
         if (failing) { info(`${prog}: Env reachable again, watching`); failing = false; }
         if (last === null) { last = s; return; }
         if (s === last) return;
-        last = s;
         const next = await fetchValues();
+        last = s; // only once the new values are here: a failed read is tried again on the next check
         if (JSON.stringify(next) === JSON.stringify(vals)) return;
         vals = next;
         info(`${prog}: values changed, restarting ${cmd[0]}`);
