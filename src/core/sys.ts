@@ -32,12 +32,19 @@ export function launch(cmd: string[]) {
   try { spawn(cmd[0]!, cmd.slice(1), { stdio: "ignore", detached: true }).unref(); return true; } catch { return false; }
 }
 
-/** A file's text, or stdin's for "-". */
-export async function readText(path: string): Promise<string> {
-  if (path !== "-") return readFileSync(path, "utf8");
+/** A file's bytes, or stdin's for "-". */
+async function readBytes(path: string): Promise<Buffer> {
+  if (path !== "-") return readFileSync(path);
   const chunks: Buffer[] = [];
   for await (const c of process.stdin) chunks.push(Buffer.from(c));
-  return Buffer.concat(chunks).toString("utf8");
+  return Buffer.concat(chunks);
+}
+/** A file's text, or stdin's for "-". */
+export const readText = async (path: string) => (await readBytes(path)).toString("utf8");
+/** The same for secrets: UTF-8 or UTF-16 (Windows PowerShell's `>`); null for anything else, which would be stored damaged without a word. */
+export async function readExact(path: string): Promise<string | null> {
+  const b = await readBytes(path), utf16 = b[0] === 0xff && b[1] === 0xfe ? "utf-16le" : b[0] === 0xfe && b[1] === 0xff ? "utf-16be" : "";
+  try { return new TextDecoder(utf16 || "utf-8", { fatal: true }).decode(b); } catch { return null; }
 }
 
 /** Asks on the terminal without echoing (a secret value): stderr gets the label, stdin is read in raw mode until Enter.

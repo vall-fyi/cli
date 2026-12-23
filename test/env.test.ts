@@ -19,11 +19,12 @@ async function route(req: Request) {
   if (u.pathname === "/api/v1/projects/p/envs/dev/vars") return j([{ key: "A", secret: true, value: u.searchParams.get("values") ? "it's 1" : undefined, version: 1 }, { key: "B", secret: false, value: "x\"y", version: 2 }]);
   if (u.pathname === "/api/v1/projects/p/envs/dev/validate") return j({ ok: false, required: ["A", "C"], missing: ["C"] });
   if (u.pathname.startsWith("/api/v1/projects/p/envs/live/vars/")) return j({ key: "K", pending: true, request: "77", ...(req.method === "DELETE" ? { deleted: false } : {}) }, 202); // needs approval
+  if (u.pathname.endsWith("/import")) { puts.push({ path: u.pathname, body: await req.json() }); return j({ imported: 1 }); }
   if (req.method === "PUT") { puts.push({ path: u.pathname, body: await req.json() }); return j({ version: 3 }); }
   return j({ error: "not found" }, 404);
 }
 const env = { ...process.env, HOME: T, VALL_CONFIG_DIR: `${T}/cfg`, VALL_ENV_CACHE_DIR: `${T}/cache`, VALL_ENV_API_KEY: "vk_live_test", VALL_API_KEY: "", VALL_ENV_PROJECT: "p", VALL_ENV_ENV: "dev", VALL_KEYRING: "0" };
-async function venv(args: string[], o: { stdin?: string; extra?: Record<string, string>; cwd?: string } = {}) {
+async function venv(args: string[], o: { stdin?: string | Uint8Array<ArrayBuffer>; extra?: Record<string, string>; cwd?: string } = {}) {
   const p = Bun.spawn(["bun", `${import.meta.dir}/../src/env-main.ts`, ...args], { cwd: o.cwd ?? T, env: { ...env, VALL_ENV_URL: URL_, ...o.extra }, stdin: o.stdin !== undefined ? new Blob([o.stdin]) : "ignore", stdout: "pipe", stderr: "pipe" });
   const [out, err, code] = await Promise.all([new Response(p.stdout).text(), new Response(p.stderr).text(), p.exited]);
   return { out, err, code };
@@ -111,6 +112,15 @@ test("ls -v, validate exit code, init, projects marks vall-keys, managed command
   expect(i.code).toBe(4); expect(i.err).toContain("vall-keys is managed by vAll"); expect(i.err).toContain("Settings → Providers");
   expect(puts.length).toBe(n);
   expect(existsSync(`${T}/cfg/config.json`)).toBe(false);
+});
+
+test("import and set never store a damaged value: UTF-16 is read, other encodings are refused", async () => {
+  const line = "PASS=Gr\u00fc\u00dfe\n", n = puts.length;
+  writeFileSync(`${T}/u16.env`, Buffer.from("\ufeff" + line, "utf16le")); writeFileSync(`${T}/bom.env`, "\ufeff" + line); writeFileSync(`${T}/latin.env`, Buffer.from(line, "latin1"));
+  for (const f of ["u16.env", "bom.env"]) { expect((await venv(["import", f])).code).toBe(0); expect(puts.at(-1)!.body.dotenv).toBe(line); }
+  const bad = await venv(["import", "latin.env"]), piped = await venv(["set", "PASS"], { stdin: new Uint8Array(Buffer.from("Gr\xfc\xdfe", "latin1")) });
+  expect(bad.code).toBe(1); expect(bad.err).toContain("isn't UTF-8"); expect(piped.code).toBe(1); expect(piped.err).toContain("isn't UTF-8");
+  expect(puts.length).toBe(n + 2);
 });
 
 test("policies: run/export/ls -v say what values are for; x-vall-env-cache: off keeps (and leaves) no offline copy", async () => {

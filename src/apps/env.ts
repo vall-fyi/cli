@@ -7,7 +7,7 @@ import { parse, has, str } from "../core/args";
 import { api, appUrl, errorText, request, Unreachable } from "../core/http";
 import { envKey, oidcMode } from "../core/auth";
 import { CliError, die, info, json, log, table } from "../core/out";
-import { exec, promptHidden, promptLine, readText, run } from "../core/sys";
+import { exec, promptHidden, promptLine, readExact, run } from "../core/sys";
 import * as cache from "./env-cache";
 
 const help = (prog: string) => `${prog} <command> [-p project] [-e env]
@@ -52,6 +52,7 @@ type Var = { key: string; secret: boolean; sealed?: boolean; value: string | nul
 const waits = (r: any, key: string) => r?.pending === true && (info(`${key}: waiting for approval (request ${r.request?.id ?? r.request ?? "?"}); nothing changed yet`), true);
 const kindOf = (v: Var) => (v.sealed ? "sealed" : v.secret ? "secret" : "config");
 const enc = encodeURIComponent;
+const secretIn = async () => (await readExact("-")) ?? die("The value isn't UTF-8 text, so it would be stored damaged. Encode it first, for example with base64.");
 const list = <T>(x: any): T[] => (Array.isArray(x) ? x : x?.data ?? []);
 const SYSTEM = "vall-keys";
 function repoFile(): { project?: string; env?: string; personal?: boolean; folder?: string } {
@@ -172,7 +173,7 @@ export async function env(argv: string[], prog = "vall env") {
         if (gen > 0) body.generate = gen;
         else if (i >= 0) body.value = a.slice(i + 1);
         else if (process.stdin.isTTY) body.value = await promptHidden(`${a} (hidden): `);
-        else body.value = (await readText("-")).replace(/\r?\n$/, "");
+        else body.value = (await secretIn()).replace(/\r?\n$/, "");
         const key = i < 0 ? a : a.slice(0, i);
         const r = await sys(() => api("env", "PUT", envPath(`/vars/${enc(key)}`), { body }));
         if (J) done.push(r); else if (!waits(r, key)) log(`${key} set (v${r.version}${r.sealed ? ", sealed" : ""})`);
@@ -229,7 +230,7 @@ export async function env(argv: string[], prog = "vall env") {
     case "import": {
       if (args.length !== 1) return die(`${prog} import FILE (- for stdin)`, 2);
       if (project === SYSTEM) return managed("a .env file can't be imported into it");
-      const src = await readText(args[0]!).catch(() => die(`Can't read ${args[0]}.`));
+      const src = await readExact(args[0]!).catch(() => die(`Can't read ${args[0]}.`)) ?? die(`${args[0] === "-" ? "The input" : args[0]} isn't UTF-8 text: save it as UTF-8. Nothing was imported.`);
       const r = await api("env", "POST", envPath("/import"), { body: { dotenv: src, secret: !has(p, "config") } });
       return has(p, "json") ? json(r) : log(`Imported ${r.imported} variables into ${project}/${envName}`);
     }
@@ -263,7 +264,7 @@ export async function env(argv: string[], prog = "vall env") {
       const done: unknown[] = [];
       for (const a of rest) {
         const i = a.indexOf("=");
-        const value = i >= 0 ? a.slice(i + 1) : process.stdin.isTTY ? await promptHidden(`${a} (hidden): `) : (await readText("-")).replace(/\r?\n$/, "");
+        const value = i >= 0 ? a.slice(i + 1) : process.stdin.isTTY ? await promptHidden(`${a} (hidden): `) : (await secretIn()).replace(/\r?\n$/, "");
         const key = i < 0 ? a : a.slice(0, i);
         const r = await api("env", "PUT", envPath(`/personal/${enc(key)}`), { body: { value, secret: !has(p, "config") } });
         if (has(p, "json")) done.push(r); else log(`your override of ${key} set (v${r.version}); use it with --personal`);
