@@ -244,7 +244,7 @@ export function createServer(o: { settings: Resolved; backend: Backend; notify: 
     return text(`Now acting in ${process.env.VALL_ORG}. Loaded apps: ${[...enabled].join(", ") || "none"}.`);
   }
 
-  async function call(name: string, args: any) {
+  async function call(name: string, args: any, key?: unknown) {
     switch (name) {
       case "vall_apps": return text(await vallApps());
       case "vall_find_tool": return findTool(args);
@@ -267,7 +267,7 @@ export function createServer(o: { settings: Resolved; backend: Backend; notify: 
     }
     if (r.app === "pass" && (r.name === "request_item" || r.name === "get_agent_request")) return passAgent(r.name, args ?? {});
     if (r.app === "pass" && r.name === "ask_to_save") return passSave(args, agent);
-    return backend.rpc(r.app, "tools/call", { name: r.name, arguments: args ?? {} });
+    return backend.rpc(r.app, "tools/call", { name: r.name, arguments: args ?? {}, ...(typeof key === "string" && key ? { _meta: { idempotencyKey: key } } : {}) });
   }
 
   /** One JSON-RPC message from the client; resolves to the response, or null for notifications. */
@@ -287,7 +287,7 @@ export function createServer(o: { settings: Resolved; backend: Backend; notify: 
         case "tools/list": return ok(await toolsList());
         case "tools/call": {
           const name = String(msg.params?.name ?? "");
-          try { return ok(await call(name, msg.params?.arguments)); }
+          try { return ok(await call(name, msg.params?.arguments, msg.params?._meta?.idempotencyKey)); }
           catch (e) { return ok(text(e instanceof CliError || e instanceof Error ? `${name}: ${e.message}` : String(e), true)); }
         }
         case "resources/list": return ok({ resources: [] });
@@ -304,6 +304,11 @@ export function createServer(o: { settings: Resolved; backend: Backend; notify: 
 // ---- the real backend: the registry + each app's /mcp with the session's access token ----
 const REGISTRY = () => process.env.VALL_REGISTRY_URL ?? "https://ui.vall.fyi/registry.json";
 let rpcId = 0;
+// A tool call whose answer got lost (an app being updated, a dropped connection) is sent again with the same key: an app that says
+// `x-idempotency: mcp` does it once and gives the first answer. Other apps' calls aren't repeated: nobody knows if the first one worked.
+const repeats = new Set<string>(), WAIT = () => Number(process.env.VALL_MCP_RETRY_MS ?? 2000), LOST = [502, 503, 504, 520, 521, 522, 523, 524, 530];
+class Lost extends Error {}
+const busy = (r: any) => r?.isError === true && /"still_running"/.test(String(r.content?.[0]?.text ?? ""));
 export const httpBackend: Backend = {
   async apps() {
     const r = await fetch(REGISTRY(), { headers: { "user-agent": `vall/${VERSION}` }, signal: AbortSignal.timeout(10_000) });
@@ -312,6 +317,23 @@ export const httpBackend: Backend = {
     return j.apps.filter((a) => a.available !== false).map((a) => ({ id: String(a.id), name: String(a.name ?? a.id), summary: String(a.summary ?? a.tagline ?? "") }));
   },
   async rpc(app, method, params) {
+    if (method !== "tools/call") return send(app, method, params);
+    const p = params as { _meta?: Record<string, unknown> } | undefined;
+    const keyed = { ...p, _meta: { ...p?._meta, idempotencyKey: p?._meta?.idempotencyKey ?? crypto.randomUUID() } };
+    for (let i = 0; ; i++) {
+      try {
+        const r = await send(app, method, keyed);
+        if (i === 0 || i >= 8 || !busy(r)) return r; // the first one is still at it: its answer comes
+      } catch (e) {
+        if (!(e instanceof Lost) || i >= 3 || !repeats.has(app)) throw e;
+      }
+      await Bun.sleep(WAIT() * Math.min(i + 1, 4));
+    }
+  },
+};
+
+/** One request to an app's /mcp. */
+async function send(app: string, method: string, params?: unknown): Promise<any> {
     const url = `${appUrl(app)}/mcp`;
     const parse = async (res: Response) => {
       const body = await res.text();
@@ -329,8 +351,9 @@ export const httpBackend: Backend = {
           headers: { authorization: `Bearer ${t.token}`, "content-type": "application/json", accept: "application/json, text/event-stream",
             "mcp-protocol-version": "2025-06-18", "user-agent": `vall/${VERSION} mcp` },
           body: JSON.stringify({ jsonrpc: "2.0", id: ++rpcId, method, params: params ?? {} }) });
-      } catch (e) { throw new Error(`can't reach ${appUrl(app)}: ${(e as Error).message}`); }
-      j = await parse(res);
+        if (res.headers.get("x-idempotency") === "mcp") repeats.add(app);
+        j = await parse(res);
+      } catch (e) { throw new ((e as Error).name === "TimeoutError" ? Error : Lost)(`can't reach ${appUrl(app)}: ${(e as Error).message}`); }
       // An app without MCP refuses bearer tokens outside its documented REST routes (401 naming openapi.json): no retry.
       if (res.status === 401 && /openapi\.json/.test(String(j?.error?.message ?? ""))) throw new NoMcp(`${app} has no MCP endpoint`);
       if (res.status !== 401) break; // a cached token can be revoked: get a fresh one once
@@ -338,12 +361,12 @@ export const httpBackend: Backend = {
     if (res.status === 404 || res.status === 405 || (res.status >= 300 && res.status < 400) || (res.ok && !j)) throw new NoMcp(`${app} has no MCP endpoint`);
     if (!res.ok || !j) {
       const m = j?.error?.message ?? (typeof j?.error === "string" ? j.error : null) ?? `HTTP ${res.status}`;
+      if (LOST.includes(res.status) && !j) throw new Lost(m);
       throw new Error(res.status === 403 ? `no access to ${app} in this org (${m})` : res.status === 401 ? `${m} (run \`vall login\` if this keeps happening)` : m);
     }
     if (j.error) throw new Error(j.error.message ?? `JSON-RPC error ${j.error.code}`);
     return j.result;
-  },
-};
+}
 
 /** Runs the server on stdin/stdout (newline-delimited JSON-RPC) until stdin closes. */
 export async function serveStdio(settings: Resolved, backend: Backend = httpBackend) {

@@ -38,6 +38,7 @@ PASS.push({ name: "ask_to_save", description: "Ask to save", inputSchema: { type
 const passReqs = new Map<string, { pk: string; body: any }>();
 let owner = await PC.newKeyPair(); // the person's own keys
 const saves: any[] = [];
+const flaky: ("lost" | "busy")[] = [];
 const srv = Bun.serve({ port: 0, async fetch(req) {
   const u = new URL(req.url), j = (x: unknown, s = 200) => Response.json(x, { status: s });
   if (u.pathname === "/pass/api/v1/agent-requests" && req.method === "POST") {
@@ -82,9 +83,12 @@ const srv = Bun.serve({ port: 0, async fetch(req) {
     if (!t || t.exp < Date.now()) return j({ error: { code: "unauthorized", message: "Invalid, expired or revoked access token." } }, 401);
     seen.push(`${app}:${bearer}`);
     const msg = (await req.json()) as any;
-    const ok = (result: unknown) => j({ jsonrpc: "2.0", id: msg.id, result });
+    const ok = (result: unknown) => Response.json({ jsonrpc: "2.0", id: msg.id, result }, { headers: app === "tasks" ? { "x-idempotency": "mcp" } : {} });
     if (msg.method === "tools/list") return ok({ tools: app === "tasks" ? TASKS : app === "pass" ? PASS : NOTIFY });
     if (msg.method === "tools/call") {
+      const f = flaky.shift(); // an answer that gets lost: the call was done (or not), the client hears nothing useful
+      if (f) { calls.push({ app, org: t.org, ...msg.params }); if (f === "busy") return ok({ isError: true, content: [{ type: "text", text: JSON.stringify({ error: { code: "still_running", message: "x" } }) }] });
+        return new Response("<html>bad gateway</html>", { status: 502, headers: { "content-type": "text/html" } }); }
       calls.push({ app, org: t.org, ...msg.params });
       // an answer with extra fields: must come back unchanged
       return ok({ content: [{ type: "text", text: JSON.stringify({ app, org: t.org, tool: msg.params.name, args: msg.params.arguments }) }], structuredContent: { app, n: 7 } });
@@ -405,5 +409,18 @@ test("pass_ask_to_save and vall pass save: the password is sealed here to the pe
   const other = await c.call("pass_ask_to_save", { name: "y", reason: "swapped", password: "s3cret-pw-2" });
   expect(other.isError).toBe(true); expect(c.textOf(other)).toContain("another key"); expect(saves.length).toBe(4);
   expect((await vall(["pass", "save", "y", "--reason", "swapped", "--generate", "--yes"])).code).toBe(0); expect(saves.length).toBe(5);
+  await c.close();
+});
+
+test("a call whose answer got lost is sent again with the same key, only to an app that does it once", async () => {
+  const c = client(["--apps", "tasks,notify"], { env: { VALL_MCP_RETRY_MS: "20" } }); await c.init(); await c.names();
+  const sent = async (tool: string, how: typeof flaky, meta?: object) => { calls.length = 0; flaky.length = 0; flaky.push(...how);
+    const r = meta ? (await c.req("tools/call", { name: tool, arguments: {}, _meta: meta })).result : await c.call(tool); return { r, keys: calls.map((x) => x._meta?.idempotencyKey) }; };
+  const a = await sent("tasks_create_task", ["lost", "busy"]);
+  expect(a.r.isError).toBeFalsy(); expect(a.keys.length).toBe(3); expect(a.keys[0]).toMatch(/^[0-9a-f-]{36}$/); expect(new Set(a.keys).size).toBe(1);
+  const b = await sent("tasks_create_task", []); expect(b.keys.length).toBe(1); expect(b.keys[0]).not.toBe(a.keys[0]); // another call, another key
+  const g = await sent("tasks_create_task", ["lost", "lost", "lost", "lost", "lost"]); expect(g.r.isError).toBe(true); expect(g.keys.length).toBe(4); // gives up
+  const n = await sent("notify_send_notification", ["lost"]); expect(n.r.isError).toBe(true); expect(n.keys.length).toBe(1); // it doesn't say it does it once
+  expect((await sent("tasks_create_task", ["lost"], { idempotencyKey: "mine" })).keys).toEqual(["mine", "mine"]); // the client's own key
   await c.close();
 });
