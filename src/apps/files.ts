@@ -5,7 +5,7 @@ import { existsSync, statSync } from "node:fs";
 import { parse, has, str, whole } from "../core/args";
 import { all, api, errorText, request } from "../core/http";
 import { readJson, writeJson } from "../core/config";
-import { die, info, isTTY, json, log, table } from "../core/out";
+import { die, info, isTTY, json, log, save as saveTo, table } from "../core/out";
 
 const HELP = `vall files upload <file>… [--expires 7d] [--max N] [--folder id] [--name n] [--link]
                                          big files go up in parts; run it again to resume. --link: one link for all of them
@@ -190,8 +190,8 @@ export async function files(argv: string[]) {
     const r = await request("files", "GET", `/api/files/${id}/download`, { headers: { accept: "application/octet-stream" } });
     if (!r.ok) return die(await errorText("files", r));
     const out = str(p, "out") ?? basename(meta.name);
-    if (out === "-") return void await Bun.write(Bun.stdout, r); // -o -: the bytes to stdout, nothing else (pipes)
-    await Bun.write(out, r);
+    await saveTo(r, out);
+    if (out === "-") return; // the bytes, nothing else (pipes)
     return has(p, "json") ? json({ id: meta.id ?? id, name: meta.name, size: meta.size, path: out }) : log(`${out}  (${fmt(meta.size)})`);
   }
   if (cmd === "rm" || cmd === "delete") {

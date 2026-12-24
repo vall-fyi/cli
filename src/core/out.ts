@@ -1,4 +1,8 @@
 // Output helpers: errors on stderr with a stable exit code, aligned tables, --json passthrough.
+import { accessSync, chmodSync, constants, createWriteStream, realpathSync, renameSync, rmSync, statSync } from "node:fs";
+import { dirname } from "node:path";
+import { Readable } from "node:stream";
+import { pipeline } from "node:stream/promises";
 export class CliError extends Error { constructor(message: string, public code = 1) { super(message); } }
 export const die = (msg: string, code = 1): never => { throw new CliError(msg, code); };
 export const log = (s = "") => process.stdout.write(s + "\n");
@@ -17,3 +21,15 @@ export function table(rows: (string | number | null | undefined)[][], header?: s
 }
 export const json = (x: unknown) => log(JSON.stringify(x, null, 2));
 export const isTTY = () => !!process.stdout.isTTY;
+/** A download to a file, or to stdout for "-", piece by piece: Bun.write(file, response) holds all of it in memory first. The file
+ *  gets its name once it is whole, so a cut connection leaves what was there. */
+export async function save(res: Response, out: string) {
+  const body = res.body ? Readable.fromWeb(res.body as never) : Readable.from([]);
+  if (out === "-") { for await (const c of body) await new Promise<void>((ok, no) => process.stdout.write(c, (e) => e ? no(e) : ok())); return; }
+  const old = statSync(out, { throwIfNoEntry: false }), to = old ? realpathSync(out) : out;
+  const beside = (!old || old.isFile()) && (() => { try { accessSync(dirname(to), constants.W_OK); return true; } catch { return false; } })();
+  if (!beside) return void await pipeline(body, createWriteStream(out)); // a device or pipe, or a folder that takes no new file
+  const part = `${to}.${process.pid}.part`;
+  try { await pipeline(body, createWriteStream(part)); if (old) chmodSync(part, old.mode & 0o777); renameSync(part, to); }
+  catch (e) { rmSync(part, { force: true }); throw e; }
+}

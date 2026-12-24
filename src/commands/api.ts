@@ -3,7 +3,7 @@
 // Works for every app: the path is relative to /api/v1 unless it starts with /api/.
 import { parse, has, str } from "../core/args";
 import { appUrl, errorText, request } from "../core/http";
-import { die, json, log, table } from "../core/out";
+import { die, json, log, save, table } from "../core/out";
 
 const HELP = `vall api <app>                         the app's API operations (from <app>.vall.fyi/openapi.json)
 vall api <app> <METHOD> <path> [options]  call one
@@ -46,8 +46,8 @@ export async function apiCmd(argv: string[]) {
   const out = str(p, "output");
   if (out) {
     if (!res.ok) return die(await errorText(app, res), res.status === 401 || res.status === 403 ? 4 : 1);
-    if (out === "-") return void await Bun.write(Bun.stdout, res); // -o -: the body to stdout, nothing else (pipes)
-    await Bun.write(out, res);
+    await save(res, out);
+    if (out === "-") return; // the body, nothing else (pipes)
     return log(`${out} (${res.headers.get("content-type") ?? "?"})`);
   }
   const text = await res.text();
