@@ -3,6 +3,7 @@
 ## Unreleased
 
 - `vall feedback "<text>" --app <app>` tells us what is broken or missing. Agents have the same in `vall mcp`: `vall_feedback`, always listed.
+- `vall pass save "GitHub" --reason "…" --generate` and `pass_ask_to_save` in `vall mcp`: an agent that made a login asks you to save it. The password is encrypted on your computer; you pick the vault in Pass.
 
 ## 0.5.1 (2026-12-23)
 

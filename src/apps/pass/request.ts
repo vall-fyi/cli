@@ -1,6 +1,7 @@
 // Pass agent access (vall pass request, and pass_request_item in `vall mcp`): ask for ONE item; a person approves in Pass and their browser
 // seals the answer to a one-time key made here. The private half never leaves this process, so neither Pass nor the network sees the secret.
 import { api } from "../../core/http";
+import { readJson, writeJson } from "../../core/config";
 import * as C from "./crypto";
 
 export type AgentAsk = { item?: string; vault?: string; query?: string; field?: string; reason: string; client?: string };
@@ -33,6 +34,34 @@ export async function wait(id: string, seconds: number): Promise<Outcome> {
     }
     if (r.status !== "pending") { if (r.status !== "approved") pending.delete(id); return { id, status: r.status }; }
     if (Date.now() >= until) return { id, status: "pending" };
+  }
+}
+
+export type SaveAsk = { name: string; reason: string; username?: string; url?: string; vault?: string; client?: string; password?: string; totp?: string; notes?: string; generate?: boolean };
+export type Saved = { id: string; status: string; approveUrl: string; password?: string };
+/** Asks the person to save a login. A password, 2FA secret or notes are sealed here to their public key, so Pass can't read them; `generate`
+ *  makes a password here and returns it. The key is remembered (the pins of vall pass share): another one later stops it unless `trust`. */
+export async function save(a: SaveAsk, trust = false): Promise<Saved> {
+  const { password: typed, totp, notes, generate, ...shown } = a;
+  const password = typed || (generate ? C.generate() : undefined);
+  if (!password && !totp && !notes) return done(await api("pass", "POST", "/save-requests", { body: shown }));
+  const me = await api("pass", "GET", "/me"), pub = me.keyset?.public_key as string | undefined;
+  if (!pub) throw new Error("This person hasn't set up Pass yet. They open Pass once in the browser first.");
+  const file = `pass-pins-${me.user}.json`, pins = readJson<Record<string, string>>(file, {});
+  const kh = new Bun.CryptoHasher("sha256").update(C.unb64(pub)).digest("hex");
+  if (pins[me.user] && pins[me.user] !== kh && !trust)
+    throw new Error("Pass gave another key for this person than this computer saw before, so nothing was sent. If they started over in Pass, they run `vall pass save` once with --yes.");
+  if (pins[me.user] !== kh) writeJson(file, { ...pins, [me.user]: kh });
+  const sealed = await C.sealSave(pub, { name: a.name, username: a.username, url: a.url, password, totp, notes });
+  return { ...done(await api("pass", "POST", "/save-requests", { body: { ...shown, sealed, public_key: pub } })), ...(typed ? {} : { password }) };
+}
+const done = (r: any): Saved => ({ id: String(r.id), status: String(r.status), approveUrl: String(r.approve_url ?? "") });
+/** Waits up to `seconds` for the person's answer: saved, denied, expired, cancelled, or still pending. */
+export async function saveStatus(id: string, seconds: number): Promise<string> {
+  for (const until = Date.now() + seconds * 1000; ;) {
+    const left = Math.max(0, Math.ceil((until - Date.now()) / 1000));
+    const r = await api("pass", "GET", `/save-requests/${id}`, { query: { wait: Math.min(25, left) } });
+    if (r.status !== "pending" || Date.now() >= until) return String(r.status);
   }
 }
 export const known = (id: string) => pending.has(id);

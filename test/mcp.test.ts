@@ -33,7 +33,11 @@ const PASS = [
   { name: "request_item", description: "Ask for one item", inputSchema: { type: "object", properties: { item: { type: "string" }, reason: { type: "string" }, public_key: { type: "string" } }, required: ["reason", "public_key"] }, annotations: { readOnlyHint: false } },
   { name: "get_agent_request", description: "State", inputSchema: { type: "object", properties: { id: { type: "string" } } }, annotations: { readOnlyHint: true } },
 ];
+PASS.push({ name: "ask_to_save", description: "Ask to save", inputSchema: { type: "object", properties: { name: { type: "string" }, reason: { type: "string" }, sealed: { type: "object" }, public_key: { type: "string" } } as any, required: ["name", "reason"] }, annotations: { readOnlyHint: false } },
+  { name: "get_save_request", description: "Whether it was saved", inputSchema: { type: "object", properties: { id: { type: "string" } } } as any, annotations: { readOnlyHint: true } });
 const passReqs = new Map<string, { pk: string; body: any }>();
+let owner = await PC.newKeyPair(); // the person's own keys
+const saves: any[] = [];
 const srv = Bun.serve({ port: 0, async fetch(req) {
   const u = new URL(req.url), j = (x: unknown, s = 200) => Response.json(x, { status: s });
   if (u.pathname === "/pass/api/v1/agent-requests" && req.method === "POST") {
@@ -41,6 +45,9 @@ const srv = Bun.serve({ port: 0, async fetch(req) {
     passReqs.set(id, { pk: b.public_key, body: b });
     return j({ id, status: "pending", code: "x", code_required: b.reason === "typed", approve_url: "https://pass/agents" }, 201);
   }
+  if (u.pathname === "/pass/api/v1/me") return j({ user: "7", keyset: { public_key: owner.publicKey } });
+  if (u.pathname === "/pass/api/v1/save-requests") { saves.push(await req.json()); return j({ id: "501", status: "pending", approve_url: "https://pass/agents?r=501" }, 201); }
+  if (u.pathname === "/pass/api/v1/save-requests/501") return j({ id: "501", status: "saved" });
   const pr = u.pathname.match(/^\/pass\/api\/v1\/agent-requests\/(\d+)$/);
   if (pr && req.method === "GET") {
     const r = passReqs.get(pr[1]!)!;
@@ -373,4 +380,30 @@ test("feedback: the command and the MCP tool send the same, with who sent it; 40
     expect([r.code, r.err.includes(words), t.isError, c.textOf(t).includes(words), /internal words/.test(r.err + c.textOf(t))]).toEqual([1, true, true, true, false]);
   }
   fbStatus = 201; await c.close();
+});
+
+test("pass_ask_to_save and vall pass save: the password is sealed here to the person's key, never sent readable", async () => {
+  const c = client(["--apps", "pass"]);
+  await c.init();
+  const t = ((await c.req("tools/list")).result.tools as any[]).find((x) => x.name === "pass_ask_to_save");
+  expect(Object.keys(t.inputSchema.properties).sort()).toEqual(["generate", "name", "notes", "password", "reason", "totp"]);
+  const open = async (b: any) => JSON.parse(new TextDecoder().decode(await PC.unsealRaw(await PC.importPrivateKey(owner.pkcs8), owner.publicKey, b.sealed, PC.saveAad(owner.publicKey))));
+  const r = await c.call("pass_ask_to_save", { name: "GitHub", reason: "CI bot", username: "bot", password: "s3cret-pw-1" });
+  expect(r.isError).toBeUndefined(); expect(c.textOf(r)).toContain("https://pass/agents?r=501"); expect(c.textOf(r)).not.toContain("s3cret-pw-1");
+  expect(JSON.stringify(saves[0])).not.toContain("s3cret-pw-1"); expect(saves[0]).toMatchObject({ name: "GitHub", username: "bot", public_key: owner.publicKey });
+  expect(await open(saves[0])).toEqual({ name: "GitHub", username: "bot", password: "s3cret-pw-1" });
+  const g = c.textOf(await c.call("pass_ask_to_save", { name: "Shop", reason: "orders", generate: true })), pw = g.match(/Password: (\S+)/)![1]!;
+  expect(pw.length).toBe(20); expect((await open(saves[1])).password).toBe(pw); expect(JSON.stringify(saves[1])).not.toContain(pw);
+  await c.call("pass_ask_to_save", { name: "Plain", reason: "no password" }); // their browser makes it
+  expect(saves[2]).toMatchObject({ name: "Plain" }); expect(saves[2].sealed).toBeUndefined();
+  expect((await c.call("pass_ask_to_save", { name: "x", reason: "both", generate: true, password: "a" })).isError).toBe(true);
+
+  const cli = await vall(["pass", "save", "GitLab", "--reason", "deploys", "--generate", "--wait", "5"]);
+  expect(cli.code).toBe(0); expect((await open(saves[3])).password).toBe(cli.out.trim());
+  // another key for the same person: nothing is sent until they say so
+  owner = await PC.newKeyPair();
+  const other = await c.call("pass_ask_to_save", { name: "y", reason: "swapped", password: "s3cret-pw-2" });
+  expect(other.isError).toBe(true); expect(c.textOf(other)).toContain("another key"); expect(saves.length).toBe(4);
+  expect((await vall(["pass", "save", "y", "--reason", "swapped", "--generate", "--yes"])).code).toBe(0); expect(saves.length).toBe(5);
+  await c.close();
 });

@@ -38,6 +38,9 @@ AI agents (no master password: a person approves each reveal in Pass; the vault 
   request ITEM_ID | --query "what" [--vault ID] [--field password|username|url|notes|totp|item|custom:LABEL]
           --reason "why" [--wait SECONDS] [--json]
                                       prints the field once approved. Needs pass:agent (\`vall login\` has it)
+  save "Name" --reason "why" [--username U] [--url U] [--vault ID] [--generate | --password-stdin] [--wait SECONDS] [--json]
+                                      asks you to save a new login: you pick the vault in Pass. --generate prints the password.
+                                      It's encrypted here; only your unlocked Pass opens it
 
 The master password is asked for in the terminal (not echoed), or read from VALL_PASS_MASTER_PASSWORD.
 The Secret Key (from your Emergency Kit) is asked for once and kept in the config dir (0600), or read from VALL_PASS_SECRET_KEY.
@@ -227,6 +230,20 @@ async function sshAgent(s: Session, p: ReturnType<typeof parse>) {
   await new Promise(() => {});
 }
 /** vall pass request: an agent asks for one item without the master password; a person approves in Pass. */
+/** vall pass save: an agent or script hands over a login it made; the person saves it in Pass. No master password here. */
+async function save(name: string | undefined, p: ReturnType<typeof parse>) {
+  const reason = str(p, "reason");
+  if (!name || !reason) throw new UsageError("vall pass save \"Name\" --reason \"why\" [--username U] [--url U] [--generate | --password-stdin] [--wait 600]");
+  if (has(p, "generate") && has(p, "password-stdin")) throw new UsageError("--generate or --password-stdin, not both");
+  const password = has(p, "password-stdin") ? await readStdin() : undefined;
+  if (password === "") return die("No password on stdin.", 2);
+  const r = await R.save({ name, reason, username: str(p, "username"), url: str(p, "url"), vault: str(p, "vault"), client: process.env.VALL_AGENT_NAME || "vall CLI", password, generate: has(p, "generate") }, has(p, "yes"));
+  info(`Save it in Pass: ${r.approveUrl}`);
+  if (r.password && !has(p, "json")) log(r.password); // before waiting: it's needed to sign up
+  const wait = Number(str(p, "wait") ?? 0), status = wait > 0 ? await R.saveStatus(r.id, Math.min(3600, wait)) : r.status;
+  if (has(p, "json")) log(JSON.stringify({ id: r.id, status, approve_url: r.approveUrl, ...(r.password ? { password: r.password } : {}) }, null, 2));
+  if (wait > 0 && status !== "saved") return die(status === "pending" ? "Not saved yet. The request waits 7 days." : `Request ${status}.`, 1);
+}
 async function request(item: string | undefined, p: ReturnType<typeof parse>) {
   const reason = str(p, "reason"), query = str(p, "query");
   if (!reason || (!item && !query)) throw new UsageError("vall pass request ITEM_ID | --query \"what\" --reason \"why\" [--field password] [--wait 600]");
@@ -245,6 +262,7 @@ export async function pass(argv: string[]) {
   const p = parse(argv, { multi: ["set"], bool: ["yes", "password-stdin", "generate", "confirm", "json"] });
   const [cmd, ref, a3, a4] = p._;
   if (cmd === "request" && !has(p, "help")) return request(ref, p);
+  if (cmd === "save" && !has(p, "help")) return save(ref, p);
   const CMDS = ["ls", "get", "otp", "vaults", "members", "add", "edit", "rm", "mkvault", "share", "role", "unshare", "ssh-agent"];
   if (has(p, "help") || !cmd || !CMDS.includes(cmd) || (!["ls", "vaults", "ssh-agent"].includes(cmd) && !ref)) return log(HELP);
   if (cmd === "share" && !a3) throw new UsageError("vall pass share \"Vault\" EMAIL [--role view|edit|admin]");

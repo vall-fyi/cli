@@ -14,7 +14,7 @@ export const SUBS: Record<string, string[]> = {
   links: ["shorten", "list", "get", "pause", "resume", "check", "seal", "delete", "stats", "campaigns", "export", "import", "receipt"],
   monitor: ["apply", "list", "test-alert"],
   notify: ["send", "get", "list", "destinations", "templates", "dead", "replay"],
-  pass: ["ls", "get", "otp", "vaults", "members", "add", "edit", "rm", "mkvault", "share", "role", "unshare", "ssh-agent", "request"],
+  pass: ["ls", "get", "otp", "vaults", "members", "add", "edit", "rm", "mkvault", "share", "role", "unshare", "ssh-agent", "request", "save"],
   pilot: ["health", "browsers", "tabs", "open", "reload", "screenshot", "text", "click", "type", "picker", "route", "unroute", "frame", "send",
     "workflows", "run-workflow", "hosted", "runs", "trace", "console", "ask", "prompts", "prompt", "schedules", "schedule"],
   review: ["audit", "local", "show", "list", "audits", "findings", "repos"],
