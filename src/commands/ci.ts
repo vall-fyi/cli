@@ -15,7 +15,7 @@ const HELP = `vall ci <command>   CI access rules (owners and admins; sign in wi
   on|off|repin|rm <id>               turn a rule on/off, forget its pinned ids, delete it
   test <claims.json|token|->         which rules a token (or its claims) matches
 
-In CI: vall login --oidc, or --oidc on one command. Docs: https://vall.fyi/docs/platform/ci-access/`;
+In CI: vall login --oidc --org <handle>, or --oidc --org <handle> on one command. Docs: https://vall.fyi/docs/platform/ci-access/`;
 
 async function call(method: string, path: string, body?: unknown) {
   const s = session();

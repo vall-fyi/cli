@@ -59,7 +59,7 @@ Other
   version               print the version
 
 Global: --org <handle> (or VALL_ORG) runs one command in another org; --json prints raw JSON.
-CI: vall login --oidc (or --oidc on one command): the pipeline's identity token, no stored secret (accounts → Org → CI access).
+CI: vall login --oidc --org <handle> (or both on one command): the pipeline's identity token, no stored secret (accounts → Org → CI access).
 Servers: VALL_API_KEY (or VALL_<APP>_API_KEY), an API key from the app's settings; it belongs to one org and app.
 Docs: https://vall.fyi/docs/platform/cli`;
 

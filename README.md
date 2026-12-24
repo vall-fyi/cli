@@ -115,7 +115,7 @@ JS file where Node or Bun is already installed (most CI images); the binary is f
 
 ## Credentials
 
-0. CI: `vall login --oidc` (or `--oidc` on one command): the pipeline's OIDC identity token (GitHub Actions with
+0. CI: `vall login --oidc --org <handle>` (or both on one command): the pipeline's OIDC identity token (GitHub Actions with
    `id-token: write`, GitLab `id_tokens: VALL_ID_TOKEN` with `aud: https://accounts.vall.fyi`, Bitbucket `oidc: true`, any
    CI: `VALL_OIDC_TOKEN`) is exchanged at accounts for a short-lived token for every app the org's **CI access** rule grants
    (`vall ci` manages rules). `VALL_OIDC_RULE`, `VALL_OIDC_APPS`, `VALL_OIDC_AUDIENCE` override defaults.
