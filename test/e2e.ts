@@ -134,6 +134,7 @@ try {
   ok(back.code === 0 && (await vall(["tasks", "list", "-p", KEY, "--done"])).out.includes(`${KEY}-1`), `tasks restore brings it back (${back.err.trim().slice(0, 120)})`);
   const all = await vall(["tasks", "archive", "-p", KEY]);
   ok(all.code === 0 && /^1 archived/.test(all.out) && !(await vall(["tasks", "list", "-p", KEY, "--done"])).out.includes(`${KEY}-1`), "tasks archive -p takes every finished task");
+  ok((await vall(["tasks", "restore", `${KEY}-1`])).code === 0, "and back again, the lists below look for it");
   const bad = await vall(["tasks", "show", `${KEY}-999`]);
   ok(bad.code === 1 && /tasks:/.test(bad.err), "API errors come through with the app's message");
 
@@ -202,7 +203,7 @@ try {
     const init = await c.init();
     ok(init.result?.capabilities?.tools?.listChanged === true, "mcp initialize: tools with listChanged");
     const first = await c.names();
-    ok(first.length === 5 && first.every((n) => n.startsWith("vall_")), `mcp explore mode lists only vall_* tools (${first.join(", ")})`);
+    ok(first.length === 6 && first.includes("vall_feedback") && first.every((n) => n.startsWith("vall_")), `mcp explore mode lists only vall_* tools (${first.join(", ")})`);
     const apps = c.text(await c.call("vall_apps"));
     ok(/- tasks: /.test(apps) && /- notify: /.test(apps), "mcp vall_apps lists tasks and notify with tools");
     ok(/tasks_create_task/.test(c.text(await c.call("vall_find_tool", { query: "create task" }))), "mcp vall_find_tool finds tasks_create_task");
