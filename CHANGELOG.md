@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.6.1
+
+- `vall mcp`: a tool call whose answer got lost, because the app was being updated or the connection dropped, is sent again with the same key, and the app does it once. Before, the agent couldn't tell and often did the step twice.
+- Help and README: signing in from CI needs `--org <handle>` beside `--oidc`.
+
 ## 0.6.0
 
 **Scripts may notice:**
