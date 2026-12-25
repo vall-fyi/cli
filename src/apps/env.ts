@@ -29,7 +29,7 @@ const help = (prog: string) => `${prog} <command> [-p project] [-e env]
                                     -o writes FILE (0600; --force to replace) and adds it to .gitignore in a git repo
   import FILE                       import a .env file (- for stdin; --config imports as config)
   run [--no-cache] -- CMD [ARGS …]  run a command with the variables injected
-    --watch [--interval S]          restart it when a value changes (checks every S seconds, default 15, min 5)
+    --watch [--interval S]          restart it when a value changes or a dynamic secret is about to run out (checks every S seconds, default 15, min 5)
   personal [ls | set KEY=VALUE … [--config] | rm KEY …]   your own overrides on top of this environment (unprotected ones)
   validate                          required keys this environment lacks (exit 1 if any)
   compare [ENV …]                   which keys each environment has and whether values match (never shows values)
@@ -47,7 +47,7 @@ VALL_API_KEY (an API key from Env → Settings → API keys), else \`vall login\
 Offline: with an API key, run and export keep an encrypted copy of the values and use it when Env can't be reached
 (VALL_ENV_CACHE_TTL, default 72h, 0 = off; VALL_ENV_CACHE_DIR; --no-cache).`;
 
-type Var = { key: string; secret: boolean; sealed?: boolean; value: string | null; version: number; folder?: string; personal?: number };
+type Var = { key: string; secret: boolean; sealed?: boolean; value: string | null; version: number; folder?: string; personal?: number; dynamic?: { ttl?: number } };
 /** An environment that needs approval answers a change with a request: say it waits, never that it's done. */
 const waits = (r: any, key: string) => r?.pending === true && (info(`${key}: waiting for approval (request ${r.request?.id ?? r.request ?? "?"}); nothing changed yet`), true);
 const kindOf = (v: Var) => (v.sealed ? "sealed" : v.secret ? "secret" : "config");
@@ -251,8 +251,10 @@ export async function env(argv: string[], prog = "vall env") {
       const secs = Number(str(p, "interval") ?? 15);
       if (!Number.isFinite(secs) || secs < 5) return die("--interval: 5 seconds or more", 2);
       // only key names and versions are polled (no values, nothing audited); values are read again only after a change
-      const stamp = async () => list<Var>(await api("env", "GET", envPath("/vars"), { query: scope })).map((v) => `${v.key}@${v.version}${v.personal ? `+${v.personal}` : ""}`).sort().join(",");
-      process.exitCode = await watchRun(p.rest, m, secs * 1000, stamp, () => values("run", true), prog);
+      const due = renewal(secs * 1000);
+      const stamp = async () => { const all = list<Var>(await api("env", "GET", envPath("/vars"), { query: scope }));
+        return `${due.round(all.map((v) => v.dynamic?.ttl))} ${all.map((v) => `${v.key}@${v.version}${v.personal ? `+${v.personal}` : ""}`).sort().join(",")}`; };
+      process.exitCode = await watchRun(p.rest, m, secs * 1000, stamp, async () => { const next = await values("run", true); due.got(); return next; }, prog);
       return;
     }
     case "personal": {
@@ -334,6 +336,16 @@ export async function env(argv: string[], prog = "vall env") {
   }
 }
 
+/** Dynamic secrets (a database user, a vAll key) stop working after their ttl though their version stays: `round` goes up when the shortest
+ *  of them has a fifth of its time left, or would run out before the next check. `got`: new values are here. */
+export function renewal(everyMs: number, now = Date.now) {
+  let since = now(), n = 0;
+  return { got: () => { since = now(); }, round: (ttls: (number | undefined)[]) => {
+    const ttl = Math.min(...ttls.filter((s): s is number => !!s)) * 1000; // none: Infinity
+    if (now() >= since + Math.min(ttl * 0.8, ttl - everyMs)) n++;
+    return n;
+  } };
+}
 /** `run --watch`: runs CMD and restarts it (SIGTERM, then SIGKILL after 10 s) when the environment's keys or versions change and the
  *  values differ. Ctrl-C/SIGTERM go to the child and end the watch; the child ending by itself ends it too (its exit code). */
 export function watchRun(cmd: string[], first: Record<string, string>, everyMs: number, stamp: () => Promise<string>, fetchValues: () => Promise<Record<string, string>>, prog: string): Promise<number> {
