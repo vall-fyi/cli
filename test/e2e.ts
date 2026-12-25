@@ -128,6 +128,12 @@ try {
   const done = await vall(["tasks", "done", `${KEY}-1`]);
   const after = jsonOf((await vall(["tasks", "show", `${KEY}-1`, "--json"])).out);
   ok(done.code === 0 && after?.category === "done", `tasks done → ${after?.status}`);
+  const arc = await vall(["tasks", "archive", `${KEY}-1`]), gone = await vall(["tasks", "list", "-p", KEY, "--done"]), kept = await vall(["tasks", "list", "-p", KEY, "--archived"]);
+  ok(arc.code === 0 && gone.code === 0 && !gone.out.includes(`${KEY}-1`) && kept.out.includes(`${KEY}-1`), `tasks archive: off the lists, list --archived shows it (${arc.err.trim().slice(0, 120)})`);
+  const back = await vall(["tasks", "restore", `${KEY}-1`]);
+  ok(back.code === 0 && (await vall(["tasks", "list", "-p", KEY, "--done"])).out.includes(`${KEY}-1`), `tasks restore brings it back (${back.err.trim().slice(0, 120)})`);
+  const all = await vall(["tasks", "archive", "-p", KEY]);
+  ok(all.code === 0 && /^1 archived/.test(all.out) && !(await vall(["tasks", "list", "-p", KEY, "--done"])).out.includes(`${KEY}-1`), "tasks archive -p takes every finished task");
   const bad = await vall(["tasks", "show", `${KEY}-999`]);
   ok(bad.code === 1 && /tasks:/.test(bad.err), "API errors come through with the app's message");
 

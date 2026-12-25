@@ -7,7 +7,7 @@
 - `vall review --gate` passes only when the review is finished: skipped, cancelled, unfinished or nothing read exits 1, and `--gate` with `--no-wait` exits 2. Files left out of a local review (binary, over 200 KB) are named.
 - `vall notify send --wait` exits 3 while the message isn't delivered yet; it exited 0.
 - `vall cron exec` runs your command even when Cron can't be reached, passes signals on, and tries the end ping three times.
-- `vall env import` and `set` refuse empty input. `$`, backticks and `\` in a value survive `vall env export` in bash, Docker Compose, Node and back into Env.
+- `vall env set KEY` refuses an empty value from a pipe (`KEY=` stores one). `$`, backticks and `\` in a value survive `vall env export` in bash, Docker Compose, Node and back into Env.
 - `vall flags set` takes on, off, true or false for a yes/no flag and refuses anything else; it read a typo as off.
 
 New:
