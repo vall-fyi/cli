@@ -4,7 +4,7 @@ import { die, log } from "../core/out";
 
 export const SUBS: Record<string, string[]> = {
   login: [], logout: [], whoami: [], org: ["list", "use", "current"], orgs: [], apps: [], token: [], mcp: [], update: [],
-  version: [], help: [], api: [], completion: ["bash", "zsh", "fish"],
+  version: [], help: [], api: [], feedback: [], completion: ["bash", "zsh", "fish"],
   ci: ["rules", "add", "on", "off", "repin", "rm", "test"],
   cron: ["ls", "run", "projects", "sync", "exec"],
   env: ["projects", "envs", "ls", "get", "set", "seal", "unset", "export", "pull", "import", "run", "personal", "validate", "compare", "required", "init", "whoami"],

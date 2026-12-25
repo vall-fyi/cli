@@ -39,6 +39,7 @@ Docs: https://vall.fyi/docs/platform/cli
 | `review` | `<owner/name> <pr>` or a PR URL (queue, wait, print findings; `--depth`, `--full`, `--ai`, `--gate major` exits 1), `audit <owner/name> [--ref] [-o report.md]`, `show list audits findings repos` |
 | `shots` | `<url> [-o file] [options]`, `list` (was shots.mjs) |
 | `tasks` | `projects list my show add move assign comment done archive restore` |
+| `feedback` | `"<text>" [--app <app>] [--url <page>]`: tell the people who build vAll what is broken or missing |
 | `update` | the latest vall: through npm / bun when installed that way, else the release binary (checksum verified) |
 
 Every command takes `--json` for raw output, write commands too (`env set`, `files rm`, `org use`, `pass edit`… print the
@@ -61,9 +62,10 @@ access token itself, follows `vall logout` / a new `vall login`, and a revoked s
 `vall login`). Tool calls go to the app's own MCP endpoint (`<app>.vall.fyi/mcp`) and its answer comes back unchanged.
 Tools are named `<app>_<tool>` (`tasks_create_task`).
 
-**Explore mode** (default): the client sees five tools: `vall_apps` (apps with MCP tools, one line each), `vall_find_tool`
+**Explore mode** (default): the client sees six tools: `vall_apps` (apps with MCP tools, one line each), `vall_find_tool`
 (keyword search across every app's tools), `vall_enable` / `vall_disable` (load or unload an app's tools; the server sends
-`notifications/tools/list_changed`) and `vall_use_org` (switch org). The agent loads what it needs, so the tool list stays short.
+`notifications/tools/list_changed`), `vall_use_org` (switch org) and
+`vall_feedback` (tell us what blocked the agent; also listed with `--read-only`). The agent loads what it needs, so the tool list stays short.
 
 **Profiles** (`~/.config/vall/mcp.toml`, i.e. the config dir):
 

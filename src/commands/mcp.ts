@@ -22,8 +22,8 @@ A stdio MCP server for every vAll app, signed in as \`vall login\`. Add it to yo
   claude mcp add vall -- vall mcp
   codex mcp add vall -- vall mcp
 
-Explore mode (default): the agent sees vall_apps, vall_find_tool, vall_enable, vall_disable and vall_use_org,
-and loads the apps it needs. Tools are named <app>_<tool>; answers come from the apps unchanged.
+Explore mode (default): the agent sees vall_apps, vall_find_tool, vall_enable, vall_disable, vall_use_org
+and vall_feedback, and loads the apps it needs. Tools are named <app>_<tool>; answers come from the apps unchanged.
 
 Profiles, in ${userFile()}:
   [profiles.dev]

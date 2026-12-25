@@ -1,12 +1,13 @@
 // `vall mcp`: one stdio MCP server for every vAll app, signed in as the `vall login` session. It forwards tool calls to each
 // app's own MCP endpoint (<app>/mcp, streamable HTTP, stateless) with a fresh access token, and returns the app's answer
 // unchanged. Tools are named <app>_<tool>.
-// Explore mode (the default): only vall_apps, vall_find_tool, vall_enable, vall_disable and vall_use_org are listed; the agent
+// Explore mode (the default): only vall_apps, vall_find_tool, vall_enable, vall_disable, vall_use_org and vall_feedback are listed; the agent
 // loads the apps it needs and the server sends notifications/tools/list_changed. Profiles and .vall/mcp.toml preload apps.
 // Tokens never leave this process except as the Authorization header to an app.
 import { accessToken } from "../core/auth";
 import { appUrl } from "../core/http";
 import { CliError } from "../core/out";
+import { sendFeedback, thanks } from "../commands/feedback";
 import { VERSION } from "../version";
 import { globMatch, type Resolved } from "./config";
 import * as PassAgent from "../apps/pass/request";
@@ -71,6 +72,11 @@ export const EXPLORE: Tool[] = [
   { name: "vall_use_org", description: "Switch the organization (team) every tool acts in, by its handle. Without an org: says which one is in use.",
     inputSchema: { type: "object", properties: { org: { type: "string", description: "Org handle (from vall_apps' header or `vall org list`)" } } },
     annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false, title: "Switch org" } }, // every later tool that writes acts there
+  { name: "vall_feedback", description: "Tell the people who build vAll what blocked you or what is missing: a tool you needed, an error you couldn't solve, an unclear answer. One thing per call: what you tried, what happened, what you expected. No customer data, no secrets.",
+    inputSchema: { type: "object", properties: { message: { type: "string", maxLength: 5000, description: "What blocked you or what is missing" },
+      app: { type: "string", description: "The app it is about (an id from vall_apps); vall for this server or all of vAll. Default: vall" },
+      url: { type: "string", description: "The page it is about, if there is one" } }, required: ["message"] },
+    annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: true, title: "Send feedback about vAll" } },
 ];
 
 /** MCP versions this server speaks, newest first; a client asking for another gets the newest (the spec's negotiation). */
@@ -85,6 +91,7 @@ export function createServer(o: { settings: Resolved; backend: Backend; notify: 
   // the background on the same beat and a changed list sends notifications/tools/list_changed.
   let lists = new Map<string, { at: number; p: Promise<Listed> }>();
   let registry: Promise<AppInfo[]> | null = null;
+  let agent = ""; // the client's name, from initialize
   let routes = new Map<string, { app: string; name: string }>(); // exposed name → app + the app's own name
 
   const listed = (app: string) => {
@@ -227,6 +234,11 @@ export function createServer(o: { settings: Resolved; backend: Backend; notify: 
       case "vall_enable": return enable(args, true);
       case "vall_disable": return enable(args, false);
       case "vall_use_org": return useOrg(args);
+      case "vall_feedback": {
+        const arg = (k: string) => String(args?.[k] ?? "").trim();
+        if (!arg("message")) return text("Say what blocked you or what is missing (message).", true);
+        return text(thanks(await sendFeedback({ message: arg("message"), app: arg("app").toLowerCase() || "vall", ...(arg("url") ? { url: arg("url") } : {}) }, { agent })));
+      }
     }
     // routes are rebuilt on tools/list; a client that calls right after vall_enable without listing again still gets the new tools
     if (!routes.has(name) && enabled.size) await toolsList();
@@ -247,7 +259,7 @@ export function createServer(o: { settings: Resolved; backend: Backend; notify: 
     const ok = (result: unknown) => ({ jsonrpc: "2.0", id: msg.id, result });
     try {
       switch (msg.method) {
-        case "initialize": return ok({
+        case "initialize": agent = String(msg.params?.clientInfo?.name ?? "").slice(0, 80); return ok({
           protocolVersion: PROTOCOLS.includes(msg.params?.protocolVersion) ? msg.params.protocolVersion : PROTOCOLS[0],
           capabilities: { tools: { listChanged: true } }, serverInfo: { name: "vall", title: "vAll", version: VERSION },
           instructions: "vAll apps (tasks, files, notify, env, …) for your signed-in org. Tools load per app: vall_apps lists the apps, vall_find_tool searches every app's tools, vall_enable {app} loads one app's tools (named <app>_<tool>), vall_disable unloads. vall_use_org switches org."

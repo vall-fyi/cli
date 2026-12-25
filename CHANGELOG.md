@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+- `vall feedback "<text>" --app <app>` tells us what is broken or missing. Agents have the same in `vall mcp`: `vall_feedback`, always listed.
+
+## 0.5.1 (2026-12-23)
+
+- Output over 64 KB arrives whole when it is piped into another program. Every command, `vall env export` and `vall api` too, cut it off there and still exited with 0. **If you pipe the variables of a large project, check what arrived.** Same fix in `vall-env`.
+- `vall env import` and a piped `vall env set` read UTF-8 and UTF-16 files; any other encoding is refused with a message. Letters like ä or č from such a file were stored damaged.
+- `vall hooks listen`, `tail` and `exec` get the webhooks that came in while the connection was down; they were missed.
+- `vall mcp`: a misspelt or quoted `read_only` in `mcp.toml` is an error; the agent could write.
 - `vall env set` and `unset` in an environment that needs approval say the change waits for approval; they printed `KEY set (vundefined)` or `KEY deleted`. `unset --json` lists those keys under `pending`.
 - `vall env run --watch` tries again when the changed values couldn't be read; it never restarted the command for that change.
 - `vall env export -o FILE --force` makes an existing file readable only by you (it kept the old permissions).
