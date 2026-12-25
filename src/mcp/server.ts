@@ -27,12 +27,29 @@ export class NoMcp extends Error {}
 // the secret never passes through Pass (apps/pass/request.ts). The agent sees request_item without public_key.
 const PASS_WAIT_S = Math.max(5, Number(process.env.VALL_MCP_PASS_WAIT_S ?? 120));
 function localTool(app: string, t: Tool): Tool {
+  if (app === "pass" && t.name === "ask_to_save") return saveTool(t);
   if (app !== "pass" || t.name !== "request_item") return t;
   const s = (t.inputSchema ?? {}) as { properties?: Record<string, unknown>; required?: string[] };
   const { public_key: _pk, ...props } = s.properties ?? {};
   return { ...t, description: "Ask for one Pass item (a password, username, 2FA code…). A person approves in Pass; the secret is sealed to a key made by vall mcp and opened here. " +
       "Give item (id) or query, and a reason. Waits up to 2 minutes; then call get_agent_request with the id. If it answers at once with a code, show that code to the person (they type it to approve), then call get_agent_request.",
     inputSchema: { ...s, properties: props, required: (s.required ?? []).filter((x) => x !== "public_key") } };
+}
+/** ask_to_save here takes the password too: it is sealed in this process, Pass's own tool refuses one. */
+function saveTool(t: Tool): Tool {
+  const s = (t.inputSchema ?? {}) as { properties?: Record<string, unknown> };
+  const { sealed: _s, public_key: _pk, ...props } = s.properties ?? {}, str = (description: string) => ({ type: "string", description });
+  return { ...t, description: "Ask the person to save a login you made somewhere. They see it in Pass, pick the vault and save it; it waits 7 days. generate: true makes a strong password and returns it, to type on the website. " +
+      "A password is sealed on this computer: only the person's unlocked Pass opens it. Without one, their browser makes it. pass_get_save_request says whether it was saved.",
+    inputSchema: { ...s, properties: { ...props, generate: { type: "boolean", description: "Make a strong password here, return it and save it with the login" }, password: str("The password the login already has"),
+      totp: str("2FA secret or otpauth:// address"), notes: str("Notes, like recovery codes") } } };
+}
+async function passSave(a: any, client: string) {
+  const t = (k: string) => (typeof a?.[k] === "string" && a[k].trim() ? (a[k] as string) : undefined);
+  if (t("password") && a?.generate === true) return text("Give a password or generate: true, not both.", true);
+  const r = await PassAgent.save({ name: t("name") ?? "", reason: t("reason") ?? "", username: t("username"), url: t("url"), vault: t("vault"), client: t("client") ?? (client || "vall mcp"),
+    password: t("password"), totp: t("totp"), notes: t("notes"), generate: a?.generate === true });
+  return text(`Asked. The person saves it in Pass: ${r.approveUrl}\nRequest ${r.id}: pass_get_save_request says whether it was saved.${r.password ? `\nPassword: ${r.password}` : ""}`);
 }
 const answerText = (o: PassAgent.Outcome) => o.answer
   ? `${o.answer.name}${o.answer.url ? ` (${o.answer.url})` : ""}, ${o.answer.field}:\n${typeof o.answer.value === "string" ? o.answer.value : JSON.stringify(o.answer.value, null, 2)}`
@@ -249,6 +266,7 @@ export function createServer(o: { settings: Resolved; backend: Backend; notify: 
         : `${name}: load the app first with vall_enable {"app": "${app}"}.`, true);
     }
     if (r.app === "pass" && (r.name === "request_item" || r.name === "get_agent_request")) return passAgent(r.name, args ?? {});
+    if (r.app === "pass" && r.name === "ask_to_save") return passSave(args, agent);
     return backend.rpc(r.app, "tools/call", { name: r.name, arguments: args ?? {} });
   }
 

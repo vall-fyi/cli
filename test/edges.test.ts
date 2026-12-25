@@ -1,20 +1,24 @@
 // CLI edges found in bug hunt 82m: --org after "--", errors that used to crash with a stack, `vall api -X`, `-o -` to stdout,
 // a folder given to `files upload`, `links list --limit abc`, and `vall mcp` protocol negotiation / a last line without "\n".
 import { afterAll, expect, test } from "bun:test";
-import { mkdtempSync } from "node:fs";
+import { chmodSync, lstatSync, mkdtempSync, readdirSync, readFileSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { takeOrgFlag } from "../src/core/args";
 import { uploadFile } from "../src/apps/files";
 
 const ROOT = join(import.meta.dir, "..");
-const seen: string[] = [], cuts: string[] = [];
+const seen: string[] = [], cuts: string[] = [], BIG = 200 << 20, MB4 = new Uint8Array(4 << 20).fill(65);
+const pieces = (cutAt = Infinity) => { let n = 0; return new Response(new ReadableStream({ async pull(c) { if (n === cutAt) return c.error(new Error("cut")); if (n++ * MB4.length >= BIG) return c.close(); c.enqueue(MB4); await Bun.sleep(2); } })); };
 const srv = Bun.serve({
   port: 0,
   fetch(req) {
     const u = new URL(req.url);
     seen.push(`${req.method} ${u.pathname}`);
     if (u.pathname === "/api/files/7") return Response.json({ id: "7", name: "a.bin", size: 3 });
+    if (/^\/api\/files\/[89]$/.test(u.pathname)) return Response.json({ id: u.pathname.at(-1), name: "big.bin", size: BIG });
+    if (u.pathname === "/api/files/8/download") return pieces(3);
+    if (u.pathname === "/api/files/9/download") return pieces();
     if (u.pathname === "/api/files/7/download") return new Response(new Uint8Array([1, 2, 3]));
     if (u.pathname === "/api/v1/endpoints/hk_t/stream") return new Response(new ReadableStream({ start(c) {
       c.enqueue(new TextEncoder().encode(`event: ready\ndata: {"name":"t","url":"u"}\n\nevent: request\ndata: ${JSON.stringify({ id: "r1", method: "POST", path: "/", headers: [], bodyBase64: "" })}\n\n`));
@@ -87,6 +91,18 @@ test("-o - writes the download to stdout and nothing else", async () => {
   const a = await vall(["api", "files", "GET", "/api/files/7/download", "-o", "-"]);
   expect([...a.out]).toEqual([1, 2, 3]);
 });
+test("a download goes to disk piece by piece, gets its name when it is whole, and keeps the file's rights and link", async () => {
+  const at = join(cfg, "big.bin"), link = join(cfg, "link.bin");
+  writeFileSync(at, "before"); chmodSync(at, 0o600); symlinkSync(at, link);
+  const cut = await vall(["files", "get", "8", "-o", at]);
+  expect([cut.code === 0, readFileSync(at, "utf8"), readdirSync(cfg).filter((n) => n.endsWith(".part"))]).toEqual([false, "before", []]);
+  const p = Bun.spawn(["bun", join(ROOT, "src/main.ts"), "files", "get", "9", "-o", link], { env, cwd: cfg, stdout: "ignore", stderr: "pipe" });
+  expect([await p.exited, await new Response(p.stderr).text()]).toEqual([0, ""]);
+  expect([statSync(at).size, statSync(at).mode & 0o777, lstatSync(link).isSymbolicLink()]).toEqual([BIG, 0o600, true]);
+  expect(p.resourceUsage()!.maxRSS / 2 ** 20).toBeLessThan(170); // MB; the whole file would be 200 more
+  expect((await vall(["files", "get", "7", "-o", "/dev/null"])).code).toBe(0);
+  expect((await vall(["files", "get", "9", "-o", "-"])).out.length).toBe(BIG);
+}, 60_000);
 test("files upload of a folder says so (was \"Can't reach files.vall.fyi: EISDIR\")", async () => {
   process.env.VALL_FILES_URL = env.VALL_FILES_URL; process.env.VALL_FILES_API_KEY = "vk_test";
   await expect(uploadFile(cfg)).rejects.toThrow(/isn't a file \(a folder/);

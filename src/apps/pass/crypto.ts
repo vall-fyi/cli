@@ -399,6 +399,10 @@ export async function sha1Hex(s: string) {
 
 // ---- agent access (README "Agent access"): the approver's browser seals the one field an agent asked for to the agent's one-time
 // ECDH P-256 key (sealTo). The AAD names the request, the item and that key, so Pass can't move an answer to another request. ----
+/** An agent's own new login, sealed here to the person's public key: only their unlocked Pass opens it. */
+export type SaveSecret = { name: string; username?: string; url?: string; password?: string; totp?: string; notes?: string };
+export const saveAad = (publicKey: string) => `agent-save:${publicKey}`;
+export const sealSave = (publicKey: string, x: SaveSecret) => sealTo(publicKey, te.encode(JSON.stringify(x)), saveAad(publicKey));
 export const agentAad = (id: string, itemId: string, agentPublicKey: string) => `agent:${id}:item:${itemId}:key:${agentPublicKey}`;
 export type AgentAnswer = { name: string; url: string | null; field: string; value: string | Record<string, string> | null };
 /** The answer for one field: password, username, url, notes, totp (the current code, never the secret), custom:<label>, or item
