@@ -9,7 +9,8 @@ const HELP = `vall notify <command>
 
   send <title> [-m message] [-s low|medium|high|critical] [--url u] [--type t] [--tag a]… [--to dest]… [--route r]
        [--template slug] [--var name=value]… [--button "Label=https://…"]… [--silent] [--key idempotency-key] [--wait]
-                                       without --to or --route, your routes decide; --wait follows delivery (≤ 30 s)
+                                       without --to or --route, your routes decide; --wait follows delivery (≤ 30 s;
+                                       exit 1: a delivery failed, 3: still waiting)
   get <id>                             one notification and its deliveries
   list [-q text] [--state delivered|waiting|dead|grouped|unrouted] [--severity s] [--source s] [--limit N]
   destinations                         where notifications can go
@@ -67,6 +68,7 @@ export async function notify(argv: string[]) {
       }
       show(g);
       if (g.deliveries?.dead) process.exitCode = 1;
+      else if ((g.deliveries?.waiting ?? 1) > 0 && g.status !== "unrouted" && g.status !== "grouped") { info(`Not delivered yet after 30 s: vall notify get ${n.id}`); process.exitCode = 3; }
       return;
     }
     case "get": return show(await api("notify", "GET", `/notifications/${encodeURIComponent(a1 ?? die("vall notify get <id>", 2))}`));

@@ -69,7 +69,7 @@ test("files get without -o never replaces a file here (the uploader chose the na
   expect(await Bun.file(join(cfg, "a.bin")).text()).toBe("mine");
   expect((await vall(["files", "get", "7", "-o", "a.bin"])).code).toBe(0); // said so: replaced
   const src = await Bun.file(join(ROOT, "src/apps/pass.ts")).text();
-  expect(src.match(/all\("pass", "\/items"[^)]*\)/g)).toEqual(['all("pass", "/items", {}, Infinity)', 'all("pass", "/items", {}, Infinity)']);
+  expect(src.match(/all\("pass", "\/items"[^)]*\)/g)).toEqual(['all("pass", "/items", {}, Infinity)', 'all("pass", "/items", {}, Infinity)', 'all("pass", "/items", { bin: "1" }, Infinity)']);
 });
 test("hooks tail asks for what came in while it was reconnecting", async () => {
   for (const [ep, after] of [["hk_cut", "?after=71"], ["hk_quiet", "?after=40"]] as const) {

@@ -4,6 +4,7 @@
 import { parse, has, str, whole } from "../core/args";
 import { api } from "../core/http";
 import { die, info, json, log, table } from "../core/out";
+import { sleep } from "../core/sys";
 
 const HELP = `vall cron <command>
 
@@ -13,7 +14,8 @@ const HELP = `vall cron <command>
                                             a heartbeat per line of crontab -l (updated on the next sync); prints the
                                             wrapped crontab, --apply installs it with crontab -
   exec <slug | heartbeat id | ping URL> [--env e] -- <command…>
-                                            run a command, ping /start, then its exit code and the last 100 KB of output
+                                            run a command, ping /start, then its exit code and the last 100 KB of output;
+                                            the command also runs when Cron can't be reached
   projects                                  vAll Env projects, their environments and your role
 
 Wrapping without vall: curl -fsSL https://cron.vall.fyi/wrap.sh -o /usr/local/bin/vall-cron-wrap (sh + curl).
@@ -31,7 +33,7 @@ async function tee(stream: ReadableStream<Uint8Array>, to: NodeJS.WriteStream, k
 /** A ping URL from a slug, heartbeat id or URL (slugs and ids are looked up with the API, so no ping key is needed). */
 export async function pingUrlOf(target: string, env?: string) {
   if (/^https?:\/\//.test(target)) return target.replace(/\/+$/, "");
-  const r = await api("cron", "GET", "/heartbeats", { query: { env } });
+  const r = await api("cron", "GET", "/heartbeats", { query: { env }, signal: AbortSignal.timeout(10_000) });
   const h = r.data.find((x: any) => x.id === target || x.gid === target || x.slug === target) ?? r.data.find((x: any) => x.name === target);
   if (!h) return die(`No heartbeat "${target}"${env ? ` in ${env}` : ""}. vall cron ls lists them.`, 1);
   return h.pingUrl as string;
@@ -43,8 +45,17 @@ export const withPath = (url: string, path: string, rid?: string) => {
   if (rid) u.searchParams.set("rid", rid);
   return u.toString();
 };
-const ping = (url: string, body?: Uint8Array) => fetch(url, { method: body ? "POST" : "GET", body: body as BodyInit | undefined, signal: AbortSignal.timeout(10_000) })
-  .then((r) => { if (!r.ok) info(`vall cron: ping answered ${r.status}`); }).catch((e) => info(`vall cron: ping failed: ${(e as Error).message}`));
+/** One ping; the one at the end gets three tries, since a lost one raises a false alarm (or hides a failure until the grace time is over). */
+async function ping(url: string, body?: Uint8Array, tries = 1) {
+  for (let i = 1; ; i++) {
+    const said = await fetch(url, { method: body ? "POST" : "GET", body: body as BodyInit | undefined, signal: AbortSignal.timeout(10_000) })
+      .then((r) => r.ok ? null : { why: `ping answered ${r.status}`, again: r.status >= 500 || r.status === 429 }, (e) => ({ why: `ping failed: ${(e as Error).message}`, again: true }));
+    if (!said) return;
+    if (!said.again || i >= tries) return info(`vall cron: ${said.why}`);
+    await sleep(i * 1000);
+  }
+}
+const SIGNALS = { SIGHUP: 1, SIGINT: 2, SIGTERM: 15 } as const;
 
 export async function cron(argv: string[]) {
   const p = parse(argv, { bool: ["apply"], alias: { e: "env", p: "project", t: "tag" } });
@@ -94,18 +105,25 @@ export async function cron(argv: string[]) {
     }
     case "exec": {
       if (!a1 || !p.rest?.length) return die("vall cron exec <slug | heartbeat id | ping URL> -- <command…>", 2);
-      const url = await pingUrlOf(a1, where.env), rid = crypto.randomUUID();
-      const slugEnv = where.env && /\/ping\/pk_/.test(url) && !url.includes("env=") ? `${url}${url.includes("?") ? "&" : "?"}env=${where.env}` : url;
-      await ping(withPath(slugEnv, "/start", rid));
-      let code: number;
-      const keep: Uint8Array[] = [];
+      // The command comes first: a job that can't be watched (Cron away, a revoked key, a renamed heartbeat) still runs.
+      const rid = crypto.randomUUID();
+      const slugEnv = await pingUrlOf(a1, where.env).then((url) => { new URL(url);
+        return where.env && /\/ping\/pk_/.test(url) && !url.includes("env=") ? `${url}${url.includes("?") ? "&" : "?"}env=${where.env}` : url; })
+        .catch((e) => { info(`vall cron: ${(e as Error).message}\nvall cron: running the command without pings`); return null; });
+      if (slugEnv) await ping(withPath(slugEnv, "/start", rid));
+      let code: number, got: keyof typeof SIGNALS | null = null;
+      const keep: Uint8Array[] = [], off: (() => void)[] = [];
       try {
         const child = Bun.spawn(p.rest, { stdin: "inherit", stdout: "pipe", stderr: "pipe" });
+        for (const s of Object.keys(SIGNALS) as (keyof typeof SIGNALS)[]) { const h = () => { got = s; child.kill(s); }; process.on(s, h); off.push(() => process.off(s, h)); } // a stopped job: the command is told, and the end is pinged
         await Promise.all([tee(child.stdout, process.stdout, keep, 100_000), tee(child.stderr, process.stderr, keep, 100_000)]);
         code = await child.exited;
+        if (child.signalCode) code = 128 + (SIGNALS[child.signalCode as keyof typeof SIGNALS] ?? (child.signalCode === "SIGKILL" ? 9 : 1));
       } catch (e) { info(`vall cron: can't run ${p.rest[0]}: ${(e as Error).message}`); code = 127; }
+      if (got && code === 0) code = 128 + SIGNALS[got]; // stopped halfway isn't done, however quietly the command ended
       const body = Buffer.concat(keep);
-      await ping(withPath(slugEnv, `/${Math.min(255, Math.max(0, code))}`, rid), body.subarray(Math.max(0, body.length - 100_000)));
+      if (slugEnv) await ping(withPath(slugEnv, `/${Math.min(255, Math.max(0, code))}`, rid), body.subarray(Math.max(0, body.length - 100_000)), 3);
+      off.forEach((f) => f());
       process.exitCode = code;
       return;
     }

@@ -15,6 +15,11 @@ const backend = () => {
 /** Stores the secret; returns where it went. */
 export function save(secret: string): "keychain" | "file" {
   const b = backend();
+  // over stdin first: as an argument the secret shows in the process list for a moment. -i has no useful exit code, so it is read back.
+  if (b === "mac" && /^[\w.~+/=:-]+$/.test(secret)) {
+    run(["security", "-i"], `add-generic-password -U -s ${SERVICE} -a ${ACCOUNT} -l "vAll CLI" -w "${secret}"\n`);
+    if (run(["security", "find-generic-password", "-s", SERVICE, "-a", ACCOUNT, "-w"]).out.trim() === secret) return clearFile(), "keychain";
+  }
   if (b === "mac" && run(["security", "add-generic-password", "-U", "-s", SERVICE, "-a", ACCOUNT, "-l", "vAll CLI", "-w", secret]).ok) return clearFile(), "keychain";
   if (b === "linux" && run(["secret-tool", "store", "--label=vAll CLI", "service", SERVICE, "account", ACCOUNT], secret).ok) return clearFile(), "keychain";
   writeJson("credentials.json", { session: secret });

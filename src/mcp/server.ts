@@ -70,7 +70,7 @@ export const EXPLORE: Tool[] = [
     inputSchema: { type: "object", properties: APP_ARG, required: ["app"] }, annotations: { readOnlyHint: true, idempotentHint: true, openWorldHint: false, title: "Unload app tools" } },
   { name: "vall_use_org", description: "Switch the organization (team) every tool acts in, by its handle. Without an org: says which one is in use.",
     inputSchema: { type: "object", properties: { org: { type: "string", description: "Org handle (from vall_apps' header or `vall org list`)" } } },
-    annotations: { readOnlyHint: true, idempotentHint: true, openWorldHint: false, title: "Switch org" } },
+    annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false, title: "Switch org" } }, // every later tool that writes acts there
 ];
 
 /** MCP versions this server speaks, newest first; a client asking for another gets the newest (the spec's negotiation). */

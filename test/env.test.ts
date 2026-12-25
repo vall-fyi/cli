@@ -4,7 +4,7 @@ import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync
 
 const T = `${import.meta.dir}/.tmp-envtest-${process.pid}`;
 rmSync(T, { recursive: true, force: true }); mkdirSync(`${T}/repo/.git`, { recursive: true });
-let mode: "ok" | "503" | "403" = "ok", noCache = false;
+let mode: "ok" | "503" | "403" = "ok", noCache = false, extra: Record<string, string> = {}, watched: { version: number; broken: boolean; value: string } | null = null;
 const uses: (string | null)[] = [];
 const puts: { path: string; body: any }[] = [];
 let srv = Bun.serve({ port: 0, fetch: route });
@@ -15,6 +15,8 @@ async function route(req: Request) {
   if (mode === "403") return j({ error: "forbidden: revoked" }, 403);
   if (u.pathname === "/api/v1/projects") return j([{ slug: "vall-keys", name: "vAll provider keys", system: true }, { slug: "p", name: "P" }]);
   if (u.pathname === "/api/v1/projects/p/envs/dev/vars" && u.searchParams.get("values")) uses.push(u.searchParams.get("use"));
+  if (u.pathname === "/api/v1/projects/p/envs/dev/vars" && watched) return watched.broken && u.searchParams.get("values") ? new Response("down", { status: 502 }) : j([{ key: "A", secret: true, value: u.searchParams.get("values") ? watched.value : undefined, version: watched.version }]);
+  if (u.pathname === "/api/v1/projects/p/envs/dev/vars" && Object.keys(extra).length) return j(Object.entries(extra).map(([key, value]) => ({ key, secret: true, value, version: 1 })));
   if (u.pathname === "/api/v1/projects/p/envs/dev/vars" && noCache) return Response.json([{ key: "A", secret: true, value: "it's 1", version: 1 }], { headers: { "x-vall-env-cache": "off" } });
   if (u.pathname === "/api/v1/projects/p/envs/dev/vars") return j([{ key: "A", secret: true, value: u.searchParams.get("values") ? "it's 1" : undefined, version: 1 }, { key: "B", secret: false, value: "x\"y", version: 2 }]);
   if (u.pathname === "/api/v1/projects/p/envs/dev/validate") return j({ ok: false, required: ["A", "C"], missing: ["C"] });
@@ -98,6 +100,33 @@ test("export: dotenv, shell, json, example; -o writes 0600, refuses to replace, 
   expect((Bun.spawnSync(["stat", "-c", "%a", `${T}/repo/sub/.env.local`]).stdout.toString().trim())).toBe("600");
   expect(readFileSync(`${T}/repo/.gitignore`, "utf8")).toBe("/sub/.env.local\n"); // once
 });
+
+test("export: a $ or a backtick arrives as it is, also with source .env", async () => {
+  const got = async (v: string) => { extra = { V: v }; try { const f = (await venv(["export"])).out; writeFileSync(`${T}/dollar.env`, f);
+    return Bun.spawnSync(["bash", "-c", `. ${T}/dollar.env; printf '%s' "$V"`], { env: { word: "WRONG" } }).stdout.toString(); } finally { extra = {}; } };
+  for (const v of ["pa$word", "$(echo ran)", "`echo ran`", "it's $word `x`", "a\nb $word", 'q"$word"\\n', "back\\slash"]) expect([v, await got(v)]).toEqual([v, v]);
+});
+
+test("set KEY and personal set KEY with an empty stdin store nothing; KEY= stores an empty value", async () => {
+  const n = puts.length;
+  for (const c of [["set", "E"], ["personal", "set", "E"]]) { const r = await venv(c, { stdin: "\n" }); expect(r.code).toBe(1); expect(r.err).toContain("nothing was stored"); }
+  expect(puts.length).toBe(n);
+  expect((await venv(["set", "E="])).code).toBe(0); expect(puts.at(-1)!.body.value).toBe("");
+});
+
+test("run --watch: with Env answering errors, the change isn't taken for seen with values from the copy", async () => {
+  // the first read fills the encrypted copy; then the version changes while /vars with values answers 502, then it is back
+  const out = `${T}/watched`; watched = { version: 1, broken: false, value: "old" };
+  const run = Bun.spawn(["bun", `${import.meta.dir}/../src/env-main.ts`, "run", "--watch", "--interval", "5", "--", "sh", "-c", `echo "$A" >> ${out}; sleep 60`], { cwd: T, env: { ...env, VALL_ENV_URL: URL_ }, stdout: "ignore", stderr: "ignore" });
+  const lines = () => existsSync(out) ? readFileSync(out, "utf8").trim().split("\n") : [];
+  try {
+    for (let i = 0; i < 60 && !lines()[0]; i++) await Bun.sleep(250);
+    await Bun.sleep(800); watched = { version: 2, broken: true, value: "new" };
+    await Bun.sleep(6_000); expect(lines()).toEqual(["old"]); watched.broken = false;
+    for (let i = 0; i < 40 && lines().length < 2; i++) await Bun.sleep(250);
+    expect(lines()).toEqual(["old", "new"]);
+  } finally { run.kill(); await run.exited; watched = null; }
+}, 40_000);
 
 test("ls -v, validate exit code, init, projects marks vall-keys, managed commands explain themselves", async () => {
   expect((await venv(["ls", "-v"])).out).toMatch(/^A\s+secret\s+v1\s+it's 1$/m);

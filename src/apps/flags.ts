@@ -19,10 +19,11 @@ const enc = encodeURIComponent;
 const state = (e: any) => !e.enabled ? "off" : ["on", e.rollout < 100 ? `${e.rollout}%` : "", e.rules?.length ? `${e.rules.length} rule${e.rules.length > 1 ? "s" : ""}` : ""].filter(Boolean).join(" · ");
 const typed = (s: string, type?: string) => {
   if (type === "string") return s;
-  if (type === "boolean") return s === "on" || s === "true";
+  if (type === "boolean") return s === "on" || s === "true" ? true : s === "off" || s === "false" ? false : die(`${s}: a boolean flag takes on, off, true or false.`, 2);
   if (type === "number") { const n = Number(s); return Number.isFinite(n) ? n : die(`${s} is not a number.`, 2); }
   try { return JSON.parse(s); } catch { return type === "json" ? die(`${s} is not valid JSON.`, 2) : s; }
 };
+const context = (s: string) => { let x: unknown; try { x = JSON.parse(s); } catch {} return x && typeof x === "object" && !Array.isArray(x) ? x as Record<string, unknown> : die(`--context takes a JSON object, like '{"userId":"u1"}'.`, 2); };
 const int = (s: string, what: string) => { const n = Number(s); return Number.isInteger(n) ? n : die(`${what} must be a whole number.`, 2); };
 
 export async function flags(argv: string[]) {
@@ -66,7 +67,7 @@ export async function flags(argv: string[]) {
       return out(r, () => log(`${key} in ${envName}: ${state(r)}${val !== undefined && val !== "on" && val !== "off" ? ` value ${JSON.stringify(r.value)}` : ""}`));
     }
     case "eval": {
-      const ctx: Record<string, unknown> = str(p, "context") ? JSON.parse(str(p, "context")!) : {};
+      const ctx: Record<string, unknown> = str(p, "context") ? context(str(p, "context")!) : {};
       for (const kv of p.multi.c ?? []) { const [k, v] = kv.split(/=(.*)/s); ctx[k!] = v ?? ""; }
       const r = await api("flags", "POST", `/evaluate/${proj()}/${enc(envName)}`, { body: { context: ctx, ...(key ? { flags: [key] } : {}) } });
       return out(r.flags, () => key ? log(JSON.stringify(r.flags[key].value)) : table(Object.entries<any>(r.flags).map(([k, x]) => [k, JSON.stringify(x.value), x.reason]), ["FLAG", "VALUE", "REASON"]));

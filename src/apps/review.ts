@@ -2,7 +2,7 @@
 // gate for CI. Queues through Review's public API (POST /api/v1/reviews, /api/v1/audits), waits, prints the findings.
 import { parse, has, str } from "../core/args";
 import { writeFile } from "node:fs/promises";
-import { api, request } from "../core/http";
+import { api, errorText, request } from "../core/http";
 import { die, info, json, log, table } from "../core/out";
 import { readText, run } from "../core/sys";
 
@@ -20,7 +20,7 @@ vall review audits [-r owner/name]                     recent audits
 vall review findings [-r owner/name] [--severity s] [--status open|fixed|dismissed]
 vall review repos                                      connected repositories
 
---gate exits 1 when open findings at or above that severity remain (for CI and agents).
+--gate exits 1 when open findings at or above that severity remain, or when the code wasn't reviewed (skipped, cancelled); for CI and agents.
 --timeout (seconds, default 1800): still running then → exit 3 (vall review show <id> picks it up later).`;
 
 export const SEVERITIES = ["nit", "minor", "major", "critical"];
@@ -55,16 +55,20 @@ export function remoteRepo(url: string): string | null {
 }
 const MAX_UNTRACKED = 200_000;
 /** The working copy's changes as one unified diff: `git diff HEAD` (or `--cached`), plus new untracked text files. */
-export function localDiff(o: { staged: boolean; untracked: boolean }): string {
+export function localDiff(o: { staged: boolean; untracked: boolean; /** gets the new files that are left out, with the reason */ left?: string[] }): string {
   const git = (...a: string[]) => run(["git", ...a]);
   if (!git("rev-parse", "--is-inside-work-tree").ok) throw new Error("Not inside a git repository.");
   const head = git("rev-parse", "--verify", "HEAD").ok;
   const d = o.staged ? git("diff", "--cached", "--no-color", "--no-ext-diff") : head ? git("diff", "HEAD", "--no-color", "--no-ext-diff") : git("diff", "--cached", "--no-color", "--no-ext-diff");
   let out = d.out;
   if (o.untracked && !o.staged) {
-    for (const f of git("ls-files", "--others", "--exclude-standard", "-z").out.split("\0").filter(Boolean).slice(0, 300)) {
+    const files = git("ls-files", "--others", "--exclude-standard", "-z").out.split("\0").filter(Boolean);
+    if (files.length > 300) o.left?.push(`${files.length - 300} new files after the first 300`);
+    for (const f of files.slice(0, 300)) {
       const u = run(["git", "diff", "--no-index", "--no-color", "--", "/dev/null", f]); // exits 1 when there is a difference
-      if (u.out.length <= MAX_UNTRACKED && !u.out.includes("Binary files")) out += (out && !out.endsWith("\n") ? "\n" : "") + u.out;
+      const bin = /^Binary files .* differ$/m.test(u.out) && !u.out.includes("\n@@ ");
+      if (bin || u.out.length > MAX_UNTRACKED) o.left?.push(`${f} (${bin ? "binary" : `over ${MAX_UNTRACKED / 1000} KB`})`);
+      else out += (out && !out.endsWith("\n") ? "\n" : "") + u.out;
     }
   }
   return out;
@@ -104,7 +108,9 @@ function finish(x: any, gate: string | undefined, asJson: boolean) {
     printFindings(x.findingList ?? []);
   }
   if (x.status === "failed") process.exitCode = 1;
-  if (gate) {
+  if (gate && x.status !== "done") { info(`gate: not reviewed (${x.status}${x.error ? `: ${x.error}` : ""})`); process.exitCode = 1; } // skipped, cancelled, still running: nobody read this code
+  else if (gate) {
+    if (x.leftOut?.length) info(`gate: not part of this review: ${x.leftOut.join(", ")}`);
     const hits = gateHits(x.findingList ?? [], gate);
     if (hits.length) { info(`gate: ${hits.length} open finding${hits.length === 1 ? "" : "s"} at ${gate} or above`); process.exitCode = 1; }
   }
@@ -116,6 +122,7 @@ export async function review(argv: string[]) {
   if (has(p, "help") || !cmd) return log(HELP);
   const gate = str(p, "gate");
   if (gate && !SEVERITIES.includes(gate)) return die("--gate is critical, major, minor or nit", 2);
+  if (gate && has(p, "no-wait")) return die("--gate needs the result: leave out --no-wait.", 2);
   const timeout = Number(str(p, "timeout") ?? 1800); // "30s" was NaN: the wait never timed out (a CI job hung)
   if (!(timeout > 0)) return die("--timeout takes seconds, like 600.", 2);
   const enc = encodeURIComponent;
@@ -147,9 +154,10 @@ export async function review(argv: string[]) {
         if (!repo) return die("No GitHub origin remote here. Pass the connected repository: vall review local -r owner/name", 2);
       }
       const file = str(p, "diff-file");
-      let diff: string;
-      try { diff = file ? await readText(file) : localDiff({ staged: has(p, "staged"), untracked: !has(p, "no-untracked") }); }
+      let diff: string; const left: string[] = [];
+      try { diff = file ? await readText(file) : localDiff({ staged: has(p, "staged"), untracked: !has(p, "no-untracked"), left }); }
       catch (e) { return die((e as Error).message, 2); }
+      if (left.length) info(`left out of the review: ${left.slice(0, 20).join(", ")}${left.length > 20 ? ` and ${left.length - 20} more` : ""}`);
       if (!diff.trim()) { log("No changes to review."); return; }
       const depth = str(p, "depth");
       if (depth && !["quick", "standard", "deep"].includes(depth)) return die("--depth is quick, standard or deep", 2);
@@ -159,7 +167,7 @@ export async function review(argv: string[]) {
       info(`local review queued: ${q.url}`);
       if (has(p, "no-wait")) return has(p, "json") ? json(q) : log(q.id);
       const x = await wait(`/diff-reviews/${enc(q.id)}`, timeout);
-      return finish({ ...x, findingList: (x.findings ?? []).map((f: any) => ({ ...f, status: "open", posted: "local" })) }, gate, has(p, "json"));
+      return finish({ ...x, ...(left.length ? { leftOut: left } : {}), findingList: (x.findings ?? []).map((f: any) => ({ ...f, status: "open", posted: "local" })) }, gate, has(p, "json"));
     }
     case "show": {
       if (!a) return die("vall review show <review id>", 2);
@@ -176,6 +184,7 @@ export async function review(argv: string[]) {
       const out = str(p, "out");
       if (out && x.status === "done") {
         const res = await request("review", "GET", `/audits/${enc(q.id)}`, { query: { format: "markdown" }, headers: { accept: "text/markdown" } });
+        if (!res.ok) return die(`The audit is done, its report couldn't be read: ${await errorText("review", res)}\nvall review show ${q.id} has the findings.`, 1);
         await writeFile(out, Buffer.from(await res.arrayBuffer()));
         info(`report: ${out}`);
       }

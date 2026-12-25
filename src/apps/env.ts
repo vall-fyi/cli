@@ -62,8 +62,15 @@ function repoFile(): { project?: string; env?: string; personal?: boolean; folde
     if (dirname(d) === d) return {};
   }
 }
-const quote = (v: string) => `"${v.replace(/\\/g, "\\\\").replace(/"/g, '\\"').replace(/\n/g, "\\n")}"`;
+/** A value in a .env file. Double quotes, as before; with a $ or a backtick single quotes, where Compose, dotenv, `source` and Env's import
+ *  all take every character as it is (line breaks too). With a ' as well only double quotes are left: \$ is read back by all of them but
+ *  plain dotenv, \` only by `source` and Env (Compose keeps the backslash; without it `source` would run what stands there). */
+const quote = (v: string) => /[$`]/.test(v) && !/['\r]/.test(v) ? `'${v}'`
+  : `"${v.replace(/[\\"$`]/g, "\\$&").replace(/\n/g, "\\n").replace(/\r/g, "\\r")}"`;
 const shq = (v: string) => `'${v.replace(/'/g, "'\\''")}'`;
+/** A value from a hidden prompt or stdin. Empty is refused: in CI it is a command before the pipe that failed. */
+const typedIn = async (key: string) => (process.stdin.isTTY ? await promptHidden(`${key} (hidden): `) : (await secretIn()).replace(/\r?\n$/, ""))
+  || die(`No value came in for ${key}: nothing was stored. ${key}= stores an empty one.`);
 /** FILE goes into the repo's .gitignore unless git already ignores it. */
 function gitignore(file: string) {
   let root = dirname(resolve(file));
@@ -101,10 +108,11 @@ export async function env(argv: string[], prog = "vall env") {
     }
   };
   // use: what the values are for (the environment's policies may refuse export or showing; runtime-only allows run only)
-  const values = async (use: "run" | "export" = "run") => {
+  // fresh: only from the server (--watch: with values from the copy the change would count as seen)
+  const values = async (use: "run" | "export" = "run", fresh = false) => {
     const key = !oidcMode() && envKey("env");
     const w = key && !has(p, "no-cache") ? { url: appUrl("env"), project: needProject(), env: envName + (folder ? `#folder=${folder}` : "") + (personal ? "#personal" : ""), key } : null;
-    const offline = (why: string) => { const c = w && cache.read(w); if (!c) return null; info(`${prog}: ${why}; using cached values from ${cache.ago(c.age)} ago`); return c.vars; };
+    const offline = (why: string) => { const c = w && !fresh && cache.read(w); if (!c) return null; info(`${prog}: ${why}; using cached values from ${cache.ago(c.age)} ago`); return c.vars; };
     let res: Response;
     try { res = await request("env", "GET", envPath("/vars"), { query: { values: 1, use, reason: str(p, "reason"), ...scope } }); }
     catch (e) { if (e instanceof Unreachable) { const c = offline(e.message); if (c) return c; } throw e; }
@@ -172,8 +180,7 @@ export async function env(argv: string[], prog = "vall env") {
         if (str(p, "folder") !== undefined) body.folder = str(p, "folder");
         if (gen > 0) body.generate = gen;
         else if (i >= 0) body.value = a.slice(i + 1);
-        else if (process.stdin.isTTY) body.value = await promptHidden(`${a} (hidden): `);
-        else body.value = (await secretIn()).replace(/\r?\n$/, "");
+        else body.value = await typedIn(a);
         const key = i < 0 ? a : a.slice(0, i);
         const r = await sys(() => api("env", "PUT", envPath(`/vars/${enc(key)}`), { body }));
         if (J) done.push(r); else if (!waits(r, key)) log(`${key} set (v${r.version}${r.sealed ? ", sealed" : ""})`);
@@ -245,7 +252,7 @@ export async function env(argv: string[], prog = "vall env") {
       if (!Number.isFinite(secs) || secs < 5) return die("--interval: 5 seconds or more", 2);
       // only key names and versions are polled (no values, nothing audited); values are read again only after a change
       const stamp = async () => list<Var>(await api("env", "GET", envPath("/vars"), { query: scope })).map((v) => `${v.key}@${v.version}${v.personal ? `+${v.personal}` : ""}`).sort().join(",");
-      process.exitCode = await watchRun(p.rest, m, secs * 1000, stamp, values, prog);
+      process.exitCode = await watchRun(p.rest, m, secs * 1000, stamp, () => values("run", true), prog);
       return;
     }
     case "personal": {
@@ -264,7 +271,7 @@ export async function env(argv: string[], prog = "vall env") {
       const done: unknown[] = [];
       for (const a of rest) {
         const i = a.indexOf("=");
-        const value = i >= 0 ? a.slice(i + 1) : process.stdin.isTTY ? await promptHidden(`${a} (hidden): `) : (await secretIn()).replace(/\r?\n$/, "");
+        const value = i >= 0 ? a.slice(i + 1) : await typedIn(a);
         const key = i < 0 ? a : a.slice(0, i);
         const r = await api("env", "PUT", envPath(`/personal/${enc(key)}`), { body: { value, secret: !has(p, "config") } });
         if (has(p, "json")) done.push(r); else log(`your override of ${key} set (v${r.version}); use it with --personal`);
