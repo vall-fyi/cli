@@ -1,7 +1,7 @@
 // CLI edges found in bug hunt 82m: --org after "--", errors that used to crash with a stack, `vall api -X`, `-o -` to stdout,
 // a folder given to `files upload`, `links list --limit abc`, and `vall mcp` protocol negotiation / a last line without "\n".
 import { afterAll, expect, test } from "bun:test";
-import { chmodSync, lstatSync, mkdtempSync, readdirSync, readFileSync, statSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, lstatSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { takeOrgFlag } from "../src/core/args";
@@ -35,7 +35,7 @@ const srv = Bun.serve({
     return Response.json({ ok: true });
   },
 });
-afterAll(() => srv.stop(true));
+afterAll(() => { srv.stop(true); rmSync(cfg, { recursive: true, force: true }); });
 const cfg = mkdtempSync(join(tmpdir(), "vall-edges-"));
 const env = { ...process.env, VALL_CONFIG_DIR: cfg, VALL_KEYRING: "0", VALL_API_KEY: "vk_test", VALL_FILES_URL: `http://localhost:${srv.port}`,
   VALL_TASKS_URL: `http://localhost:${srv.port}`, VALL_LINKS_URL: `http://localhost:${srv.port}`, VALL_ENV_URL: `http://localhost:${srv.port}`, VALL_ENV_CACHE_TTL: "0" };
