@@ -6,7 +6,8 @@ import { die, info, json, log, table } from "../core/out";
 const HELP = `vall tasks <command>
 
   projects                                  projects (key, name, open tasks)
-  list [-p KEY] [--status s] [--assignee me|…] [--label l] [--q text] [--done] [--archived] [--limit N]
+  list [-p KEY] [--status s] [--assignee me|…] [--label l] [--q text] [--done] [--archived[=any]] [--limit N]
+                                            --archived: only archived tasks, --archived=any: those too
   my                                        open tasks assigned to you
   show <KEY-N>                              one task with description, checklist and comments
   add -p KEY <title> [--status s] [--assignee me] [--priority p] [--label l …] [--due YYYY-MM-DD] [--description md]
@@ -16,6 +17,7 @@ const HELP = `vall tasks <command>
   done <KEY-N>                              move to the project's done column
   archive <KEY-N>                           off the board and lists; search and its key still find it
   archive -p KEY [--status s]               every finished task of a project (or of one done column)
+  archive-after -p KEY <days|never>         finished tasks go by themselves: 7, 14, 30, 90 or 180 days after the last change
   restore <KEY-N>                           bring an archived task back`;
 const who = (a: any) => (a ? a.name ?? a.id : "");
 const row = (t: any) => [t.key, t.status, t.priority === "none" ? "" : t.priority, who(t.assignee), t.dueOn ?? "", t.title];
@@ -33,7 +35,7 @@ export function showText(t: any): string {
 /** `vall tasks list` flags → GET /tasks query. --done means done tasks only (the API's done=done; "true" was ignored). */
 export function listQuery(p: ReturnType<typeof parse>) {
   return { project: str(p, "project"), status: str(p, "status"), assignee: str(p, "assignee"), label: p.multi.label?.join(","), q: str(p, "q"),
-    priority: str(p, "priority"), done: has(p, "done") ? "done" : undefined, archived: has(p, "archived") ? "true" : undefined, limit: str(p, "limit") ?? 50 };
+    priority: str(p, "priority"), done: has(p, "done") ? "done" : undefined, archived: has(p, "archived") ? str(p, "archived") ?? "true" : undefined, limit: str(p, "limit") ?? 50 };
 }
 
 export async function tasks(argv: string[]) {
@@ -94,6 +96,12 @@ export async function tasks(argv: string[]) {
       if (has(p, "status") && !str(p, "status")?.trim()) return die("--status is empty: name a done column, or leave it out for all of them.", 2);
       const r = await api("tasks", "POST", `/projects/${enc(project!)}/archive`, { body: { status: str(p, "status") } });
       return out(r, () => log(`${r.archived} archived${r.kept ? `, ${r.kept} kept: open sub-tasks` : ""}`));
+    }
+    case "archive-after": {
+      const project = str(p, "project");
+      if (!project || !a || more.length || !/^(\d{1,3}|never)$/.test(a)) return die("vall tasks archive-after -p <KEY> <7|14|30|90|180|never>", 2);
+      const r = await api("tasks", "PATCH", `/projects/${enc(project)}`, { body: { archiveAfter: a === "never" ? null : Number(a) } });
+      return out(r, () => log(r.archiveAfter ? `${r.key}: finished tasks are archived after ${r.archiveAfter} days` : `${r.key}: finished tasks stay`));
     }
     case "restore": case "unarchive": {
       if (!a) return die("vall tasks restore <KEY-N>", 2);

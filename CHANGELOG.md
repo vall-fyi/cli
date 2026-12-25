@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- `vall tasks archive-after -p KEY <days|never>`: when finished tasks are archived by themselves. `vall tasks list --archived=any` lists archived tasks among the others; it listed only the archived ones.
+
 ## 0.6.1
 
 - `vall mcp`: a tool call whose answer got lost, because the app was being updated or the connection dropped, is sent again with the same key, and the app does it once. Before, the agent couldn't tell and often did the step twice.

@@ -24,6 +24,10 @@ test("tasks archive and restore: one task or a whole project, never by accident"
     expect(await vall("restore", "WEB-1")).toEqual({ code: 0, out: "WEB-1 restored to Done", seen: ["POST /api/v1/tasks/WEB-1/unarchive {}"] });
     expect(await vall("archive", "-p", "WEB", "--status", "Won't do")).toEqual({ code: 0, out: "3 archived, 1 kept: open sub-tasks", seen: [`POST /api/v1/projects/WEB/archive {"status":"Won't do"}`] });
     expect((await vall("list", "-p", "WEB", "--archived")).seen[0]).toContain("archived=true");
+    expect((await vall("list", "--archived=any")).seen[0]).toContain("archived=any");
+    expect((await vall("archive-after", "-p", "WEB", "14")).seen).toEqual([`PATCH /api/v1/projects/WEB {"archiveAfter":14}`]);
+    expect((await vall("archive-after", "-p", "WEB", "never")).seen).toEqual([`PATCH /api/v1/projects/WEB {"archiveAfter":null}`]);
+    for (const bad of [["archive-after", "14"], ["archive-after", "-p", "WEB"], ["archive-after", "-p", "WEB", "soon"]]) expect(await vall(...bad)).toMatchObject({ code: 2, seen: [] });
     for (const bad of [["archive"], ["archive", "WEB-1", "-p", "WEB"], ["archive", "-p", "WEB", "--status", ""], ["restore"]]) expect(await vall(...bad)).toMatchObject({ code: 2, seen: [] });
   } finally { srv.stop(true); }
 });

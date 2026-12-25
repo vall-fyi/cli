@@ -19,7 +19,7 @@ export const SUBS: Record<string, string[]> = {
     "workflows", "run-workflow", "hosted", "runs", "trace", "console", "ask", "prompts", "prompt", "schedules", "schedule"],
   review: ["audit", "local", "show", "list", "audits", "findings", "repos"],
   shots: ["list"],
-  tasks: ["projects", "list", "my", "show", "add", "move", "assign", "comment", "done"],
+  tasks: ["projects", "list", "my", "show", "add", "move", "assign", "comment", "done", "archive", "archive-after", "restore"],
 };
 const GLOBAL = ["--org", "--json", "--help"];
 const withSubs = () => Object.entries(SUBS).filter(([, s]) => s.length);
