@@ -182,12 +182,13 @@ async function rekey(s: Session, v: Vault, remove: string[], p: ReturnType<typeo
   await checkKeys(s, keep, p);
   if (ms.groups?.some((g: any) => g.rotate_pending)) return die("A group of this vault is getting a new key. Try again after its next member unlocks Pass.");
   const raw = C.newVaultKey(), key = await C.vaultKey(raw), next = v.key_version + 1;
-  const its = (await all("pass", "/items", {}, Infinity)).filter((i: any) => i.vault_id === v.id);
+  // what waits in the bin too: under the old key a restored item could not be opened
+  const its = (await Promise.all([all("pass", "/items", {}, Infinity), all("pass", "/items", { bin: "1" }, Infinity)])).flat().filter((i: any) => i.vault_id === v.id);
   await api("pass", "POST", `/vaults/${v.id}/rotate`, { body: { from_version: v.key_version, remove, name: await C.sealJson(key, { name: v.name }, C.nameAad(v.id)),
     members: await Promise.all(keep.map(async (m: any) => ({ user_id: m.user_id, wrapped_key: await C.sealTo(m.public_key, raw, C.vaultKeyAad(v.id, next, m.public_key)) }))),
     groups: await Promise.all((ms.groups ?? []).map(async (g: any) => ({ group_id: g.group_id, public_key: g.public_key, wrapped_key: await C.sealTo(g.public_key, raw, C.vaultKeyAad(v.id, next, g.public_key)) }))),
     items: await Promise.all(its.map(async (i: any) => {
-      const d = await C.openJson(v.key, i.data, i.bound === false ? C.itemAadV1(i.id, v.id) : C.itemAad(i.id, v.id, i.revision)).catch(() => die(`Item ${i.id} doesn't open (integrity check): nothing changed.`));
+      const d = await C.openJson(v.key, i.data, i.bound === false ? C.itemAadV1(i.id, v.id) : C.itemAad(i.id, v.id, i.revision)).catch(() => die(`Item ${i.id}${i.deleted_at ? " in the bin" : ""} doesn't open (integrity check): nothing changed.`));
       return { id: i.id, revision: i.revision, data: await C.sealJson(key, d, C.itemAad(i.id, v.id, i.revision + 1)) };
     })), aad: 2 } });
 }
@@ -327,7 +328,7 @@ export async function pass(argv: string[]) {
   }
   if (cmd === "rm") {
     const it = itemByRef(s, ref!);
-    await confirm(`Delete ${it.path} (and its files) for everyone in the vault?`, p);
+    await confirm(`Delete ${it.path} (and its files) for everyone in the vault? It stays in the bin in Pass for 30 days.`, p);
     await api("pass", "DELETE", `/items/${it.id}`);
     return log(has(p, "json") ? JSON.stringify({ id: it.id, path: it.path, deleted: true }) : `Deleted ${it.path}`);
   }
