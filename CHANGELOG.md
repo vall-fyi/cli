@@ -1,9 +1,24 @@
 # Changelog
 
-## Unreleased
+## 0.6.0
+
+**Scripts may notice:**
+
+- `vall review --gate` passes only when the review is finished: skipped, cancelled, unfinished or nothing read exits 1, and `--gate` with `--no-wait` exits 2. Files left out of a local review (binary, over 200 KB) are named.
+- `vall notify send --wait` exits 3 while the message isn't delivered yet; it exited 0.
+- `vall cron exec` runs your command even when Cron can't be reached, passes signals on, and tries the end ping three times.
+- `vall env import` and `set` refuse empty input. `$`, backticks and `\` in a value survive `vall env export` in bash, Docker Compose, Node and back into Env.
+- `vall flags set` takes on, off, true or false for a yes/no flag and refuses anything else; it read a typo as off.
+
+New:
 
 - `vall feedback "<text>" --app <app>` tells us what is broken or missing. Agents have the same in `vall mcp`: `vall_feedback`, always listed.
 - `vall pass save "GitHub" --reason "…" --generate` and `pass_ask_to_save` in `vall mcp`: an agent that made a login asks you to save it. The password is encrypted on your computer; you pick the vault in Pass.
+- `vall tasks archive`, `restore` and `list --archived`.
+- `vall files get` and `vall api -o` write a download to disk as it comes, at any size, and give it its name when it is whole.
+- `vall pass` re-keys the items in the 30-day bin with the vault; `rm` says how long an item waits there.
+- `vall mcp`: `vall_use_org` isn't marked read-only any more, since it decides where later writes go.
+- On macOS the keychain gets secrets over stdin, not as an argument other programs can see.
 
 ## 0.5.1 (2026-12-23)
 
