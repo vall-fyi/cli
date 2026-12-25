@@ -59,6 +59,8 @@ test("review local: new files that are left out are named", async () => {
   const r = await vall(["review", "local", "-r", "a/b", "--gate", "major", "--json"], repo);
   expect([r.code, r.err.includes("big.ts (over 200 KB)"), r.err.includes("pic.png (binary)"), JSON.parse(r.out).leftOut.length]).toEqual([0, true, true, 2]);
   expect(sent.at(-1)!.body.diff).toContain("+const s = "); // a text file that says so isn't binary
+  Bun.spawnSync(["rm", `${repo}/a.ts`]); const n = sent.length;
+  expect([(await vall(["review", "local", "-r", "a/b", "--gate", "major"], repo)).code, (await vall(["review", "local", "-r", "a/b"], repo)).code, sent.length]).toEqual([1, 0, n]);
 }, 30_000);
 
 test("review audit -o: an error isn't written as the report", async () => {

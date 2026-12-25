@@ -158,7 +158,7 @@ export async function review(argv: string[]) {
       try { diff = file ? await readText(file) : localDiff({ staged: has(p, "staged"), untracked: !has(p, "no-untracked"), left }); }
       catch (e) { return die((e as Error).message, 2); }
       if (left.length) info(`left out of the review: ${left.slice(0, 20).join(", ")}${left.length > 20 ? ` and ${left.length - 20} more` : ""}`);
-      if (!diff.trim()) { log("No changes to review."); return; }
+      if (!diff.trim()) { if (left.length && gate) return die("Nothing was reviewed: every change was left out."); log("No changes to review."); return; }
       const depth = str(p, "depth");
       if (depth && !["quick", "standard", "deep"].includes(depth)) return die("--depth is quick, standard or deep", 2);
       const branch = run(["git", "rev-parse", "--abbrev-ref", "HEAD"]).out.trim();
