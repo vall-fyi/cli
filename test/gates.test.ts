@@ -10,7 +10,7 @@ let cronAway = false, status = "done", pingFails = 0;
 const srv: ReturnType<typeof Bun.serve> = Bun.serve({ port: 0, async fetch(q): Promise<Response> {
   const u = new URL(q.url), p = u.pathname;
   if (p.startsWith("/ping/")) { pings.push(p); if (!p.endsWith("/start") && pingFails-- > 0) return new Response("", { status: 503 }); return new Response("ok"); }
-  if (p === "/api/v1/heartbeats") return cronAway ? new Response("", { status: 502 }) : Response.json({ data: [{ id: "1", slug: "nightly", pingUrl: `${srv.url}ping/T` }] });
+  if (p === "/api/v1/heartbeats") return cronAway ? new Response("", { status: 502 }) : Response.json({ data: [{ id: "1", slug: "nightly", pingUrl: `${srv.url}ping/T` }, { id: "2", slug: "readonly", pingUrl: null }] });
   if (q.method !== "GET") sent.push({ path: p, body: await q.json().catch(() => null) });
   if (p === "/api/v1/audits/5" && u.searchParams.get("format")) return Response.json({ error: { code: "upstream_error", message: "Not now." } }, { status: 502 });
   if (p === "/api/v1/audits" || p === "/api/v1/audits/5") return Response.json({ id: "5", url: "u", repo: "a/b", status: "done", findingList: [] });
@@ -32,6 +32,8 @@ test("cron exec: the command runs and keeps its exit code when Cron can't be ask
   const b = await vall(["cron", "exec", "nihgtly", "--", "echo", "made"]);
   expect([a.out, a.code, b.out, b.code]).toEqual(["made\n", 3, "made\n", 0]);
   expect(a.err).toContain("without pings"); expect(b.err).toContain('No heartbeat "nihgtly"');
+  const ro = await vall(["cron", "exec", "readonly", "--", "echo", "made"]); // a read-only key isn't given the address
+  expect([ro.out, ro.code]).toEqual(["made\n", 0]); expect(ro.err).toContain("This key can only read");
   expect(pings).toEqual([]);
   expect((await vall(["cron", "exec", "nightly"])).code).toBe(2);
 }, 30_000);

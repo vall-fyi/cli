@@ -36,6 +36,7 @@ export async function pingUrlOf(target: string, env?: string) {
   const r = await api("cron", "GET", "/heartbeats", { query: { env }, signal: AbortSignal.timeout(10_000) });
   const h = r.data.find((x: any) => x.id === target || x.gid === target || x.slug === target) ?? r.data.find((x: any) => x.name === target);
   if (!h) return die(`No heartbeat "${target}"${env ? ` in ${env}` : ""}. vall cron ls lists them.`, 1);
+  if (!h.pingUrl) return die(`This key can only read, so it isn't given the ping address of "${target}". Use a key that can change heartbeats, or the ping URL itself.`, 1);
   return h.pingUrl as string;
 }
 /** Appends `path` before any query string: https://…/ping/T?env=prod + /start → https://…/ping/T/start?env=prod */

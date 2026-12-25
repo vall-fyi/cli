@@ -4,6 +4,7 @@
 
 - `vall tasks archive-after -p KEY <days|never>`: when finished tasks are archived by themselves. `vall tasks list --archived=any` lists archived tasks among the others; it listed only the archived ones.
 - `vall env run --watch` restarts the command with fresh values before a dynamic secret (a database user or key with a lifetime) runs out. It only looked at versions, so the command lost its database when the time was up.
+- `vall cron exec <slug>` with a read-only key says that the key isn't given the ping address (Cron stops handing them out to keys and people who can only read) and runs the command without pings.
 
 ## 0.6.1
 
