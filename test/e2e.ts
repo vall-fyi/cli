@@ -391,7 +391,7 @@ try {
     const run = await ve(["run", "--", "sh", "-c", 'echo "$APP_URL|$DB_PASSWORD"'], { VALL_ENV_API_KEY: readKey });
     ok(run.code === 0 && run.out.trim() === 'https://e2e.example|pa ss"word', `vall-env ${what}: run with a Read only key (${run.err.trim().slice(0, 120)})`);
     const ex = await ve(["export"], { VALL_API_KEY: readKey });
-    ok(ex.code === 0 && ex.out.includes('APP_URL="https://e2e.example"') && ex.out.includes('DB_PASSWORD="pa ss\\"word"'), `vall-env ${what}: export (dotenv) with VALL_API_KEY`);
+    ok(ex.code === 0 && ex.out.includes('APP_URL="https://e2e.example"') && ex.out.includes(`DB_PASSWORD='pa ss"word'`), `vall-env ${what}: export (dotenv) with VALL_API_KEY`);
     ok((await ve(["get", "DB_PASSWORD"], { VALL_ENV_API_KEY: readKey })).out === 'pa ss"word\n', `vall-env ${what}: get`);
     const w = await ve(["set", "X=1"], { VALL_ENV_API_KEY: readKey });
     ok(w.code !== 0 && /env:/.test(w.err) && !w.err.includes(readKey), `vall-env ${what}: a Read only key can't write; the error doesn't echo the key`);
