@@ -77,7 +77,7 @@ test("an environment that needs approval: set and unset say the change waits, no
 });
 
 test("export: dotenv, shell, json, example; -o writes 0600, refuses to replace, adds to .gitignore", async () => {
-  expect((await venv(["export"])).out).toBe(`A="it's 1"\nB="x\\"y"\n`);
+  expect((await venv(["export"])).out).toBe(`A="it's 1"\nB='x"y'\n`);
   const sh = (await venv(["export", "-f", "shell"])).out;
   expect(sh).toBe(`export A='it'\\''s 1'\nexport B='x"y'\n`);
   const p = Bun.spawnSync(["sh", "-c", `${sh}\nprintf '%s|%s' "$A" "$B"`]);
@@ -105,6 +105,20 @@ test("export: a $ or a backtick arrives as it is, also with source .env", async 
   const got = async (v: string) => { extra = { V: v }; try { const f = (await venv(["export"])).out; writeFileSync(`${T}/dollar.env`, f);
     return Bun.spawnSync(["bash", "-c", `. ${T}/dollar.env; printf '%s' "$V"`], { env: { word: "WRONG" } }).stdout.toString(); } finally { extra = {}; } };
   for (const v of ["pa$word", "$(echo ran)", "`echo ran`", "it's $word `x`", "a\nb $word", 'q"$word"\\n', "back\\slash"]) expect([v, await got(v)]).toEqual([v, v]);
+});
+
+test("export: JSON, quotes, backslashes and a key file are read back as they were by bash, the dotenv package and Node", async () => {
+  extra = { JSON_KEY: '{"type":"x","private_key":"-----BEGIN KEY-----\\nabc=\\n-----END KEY-----\\n","n":[1, 2]}', PRETTY: '{\n  "a": "b\\n"\n}', QUOTE: 'say "hi" # no comment', PATH_WIN: "C:\\new\\table", RE: "^\\d+\\.\\w$", DOLLAR: "a$HOME\\n", PLAIN: "two  words " };
+  const want = extra, f = `${T}/real.env`;
+  try { writeFileSync(f, (await venv(["export"])).out); } finally { extra = {}; }
+  const sh = Bun.spawnSync(["bash", "-c", `set -a; . ${f}; ${Object.keys(want).map((k) => `printf '%s\\0' "$${k}"`).join("; ")}`], { env: { PATH: process.env.PATH! } }).stdout.toString().split("\0").slice(0, -1);
+  expect(Object.fromEntries(Object.keys(want).map((k, i) => [k, sh[i]!]))).toEqual(want);
+  // the npm package dotenv, its parse() word for word (v17, lib/main.js)
+  const LINE = /^\s*(?:export\s+)?([\w.-]+)(?:\s*=\s*?|:\s+?)(\s*'(?:\\'|[^'])*'|\s*"(?:\\"|[^"])*"|\s*`(?:\\`|[^`])*`|[^#\r\n]+)?\s*(?:#.*)?$/mg, dot: Record<string, string> = {};
+  for (let m, src = readFileSync(f, "utf8").replace(/\r\n?/mg, "\n"); (m = LINE.exec(src)) != null;) { let v = (m[2] || "").trim(); const q = v[0]; v = v.replace(/^(['"`])([\s\S]*)\1$/mg, "$2"); if (q === '"') v = v.replace(/\\n/g, "\n").replace(/\\r/g, "\r"); dot[m[1]!] = v; }
+  expect(dot).toEqual(want);
+  const node = Bun.which("node"); // node --env-file, where there is a Node
+  if (node) expect(JSON.parse(Bun.spawnSync([node, "-e", `console.log(JSON.stringify(require("util").parseEnv(require("fs").readFileSync(${JSON.stringify(f)}, "utf8"))))`]).stdout.toString())).toEqual(want);
 });
 
 test("set KEY and personal set KEY with an empty stdin store nothing; KEY= stores an empty value", async () => {

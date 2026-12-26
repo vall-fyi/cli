@@ -62,10 +62,11 @@ function repoFile(): { project?: string; env?: string; personal?: boolean; folde
     if (dirname(d) === d) return {};
   }
 }
-/** A value in a .env file. Double quotes, as before; with a $ or a backtick single quotes, where Compose, dotenv, `source` and Env's import
- *  all take every character as it is (line breaks too). With a ' as well only double quotes are left: \$ is read back by all of them but
- *  plain dotenv, \` only by `source` and Env (Compose keeps the backslash; without it `source` would run what stands there). */
-const quote = (v: string) => /[$`]/.test(v) && !/['\r]/.test(v) ? `'${v}'`
+/** A value in a .env file. Double quotes, as before; with $ ` " or a backslash single quotes, where Compose, dotenv, Node, `source` and Env's
+ *  import all take every character as it is, line breaks too. (dotenv and Node don't take the escapes in double quotes back: JSON came out broken.)
+ *  A backslash at the end stays in double quotes: python-dotenv takes \' for a quote and loses the lines after it. With a ' as well only double
+ *  quotes are left, whose escapes Compose, `source`, Python and Env read; \` only `source` and Env (without it `source` would run what stands there). */
+const quote = (v: string) => !/['\r]/.test(v) && (/[$`]/.test(v) || (/["\\]/.test(v) && !v.endsWith("\\"))) ? `'${v}'`
   : `"${v.replace(/[\\"$`]/g, "\\$&").replace(/\n/g, "\\n").replace(/\r/g, "\\r")}"`;
 const shq = (v: string) => `'${v.replace(/'/g, "'\\''")}'`;
 /** A value from a hidden prompt or stdin. Empty is refused: in CI it is a command before the pipe that failed. */
