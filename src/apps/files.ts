@@ -218,9 +218,9 @@ export async function files(argv: string[]) {
     return log(r.url);
   }
   if (cmd === "requests") {
-    const r = await api("files", "GET", "/api/requests", { query: { limit: 100 } });
-    if (has(p, "json")) return json(r.data);
-    return table(r.data.map((x: any) => [x.id, x.name, `${x.files}/${x.maxFiles}`, x.status, x.expiresAt.slice(0, 16).replace("T", " ")]), ["ID", "NAME", "FILES", "STATUS", "OPEN UNTIL"]);
+    const r = await all("files", "/api/requests");
+    if (has(p, "json")) return json(r);
+    return table(r.map((x: any) => [x.id, x.name, `${x.files}/${x.maxFiles}`, x.status, x.expiresAt.slice(0, 16).replace("T", " ")]), ["ID", "NAME", "FILES", "STATUS", "OPEN UNTIL"]);
   }
   return die(`Unknown: vall files ${cmd}\n\n${HELP}`, 2);
 }

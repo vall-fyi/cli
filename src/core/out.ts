@@ -7,6 +7,8 @@ export class CliError extends Error { constructor(message: string, public code =
 export const die = (msg: string, code = 1): never => { throw new CliError(msg, code); };
 export const log = (s = "") => process.stdout.write(s + "\n");
 export const info = (s = "") => process.stderr.write(s + "\n");
+/** A list that goes on after what is shown says so (on stderr, so --json stays clean) instead of looking complete. */
+export const cut = <T extends { data: unknown[]; nextCursor?: string | null }>(r: T, how = "the app lists them all"): T => { if (r.nextCursor) info(`Showing ${r.data.length}; there are more: ${how}.`); return r; };
 /** Ends the program once everything printed has reached the reader: a pipe holds 64 KB, and process.exit drops what still waits.
  *  A reader that is gone (`| head`) ends it too. */
 export async function finish(code: number): Promise<never> {

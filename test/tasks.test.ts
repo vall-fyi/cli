@@ -31,3 +31,15 @@ test("tasks archive and restore: one task or a whole project, never by accident"
     for (const bad of [["archive"], ["archive", "WEB-1", "-p", "WEB"], ["archive", "-p", "WEB", "--status", ""], ["restore"]]) expect(await vall(...bad)).toMatchObject({ code: 2, seen: [] });
   } finally { srv.stop(true); }
 });
+test("a list that goes on after what is shown says so on stderr, in every app; whole ones are fetched to their end", async () => {
+  const srv = Bun.serve({ port: 0, fetch: (r) => { const u = new URL(r.url), from = Number(u.searchParams.get("cursor") ?? 0), n = Number(u.searchParams.get("limit") ?? 50), to = Math.min(from + n, 250);
+    return Response.json({ data: Array.from({ length: to - from }, (_, i) => ({ id: String(from + i), key: "K", name: "N", createdAt: "2026-12-26T00:00:00Z", receivedAt: "2026-12-26T00:00:00Z", expiresAt: "2026-12-26T00:00:00Z", destinationUrl: "x", method: "GET", path: "/" })), nextCursor: to < 250 ? String(to) : null }); } });
+  const vall = async (app: string, ...a: string[]) => { const p = Bun.spawn(["bun", "--env-file=/dev/null", `${import.meta.dir}/../src/main.ts`, app, ...a], { env: { PATH: process.env.PATH!, HOME: "/nonexistent", VALL_CONFIG_DIR: "/nonexistent", [`VALL_${app.toUpperCase()}_URL`]: `http://localhost:${srv.port}`, VALL_API_KEY: "vk_live_x" }, stdout: "pipe", stderr: "pipe" });
+    const [out, err] = await Promise.all([new Response(p.stdout).text(), new Response(p.stderr).text()]); return { rows: (JSON.parse(out || "[]") as unknown[]).length, err: err.trim(), code: await p.exited }; };
+  try {
+    for (const [app, args, rows] of [["review", ["list"], 30], ["review", ["findings"], 50], ["notify", ["dead"], 50], ["hooks", ["list", "hk_0123456789abcdef"], 30], ["shots", ["list"], 20], ["pilot", ["runs"], 50], ["pilot", ["console"], 50], ["links", ["list", "--limit", "120"], 120], ["links", ["list"], 200]] as const) {
+      const r = await vall(app, ...args, "--json"); expect([app, r.rows, r.err.startsWith(`Showing ${rows}; there are more`), r.code]).toEqual([app, rows, true, 0]);
+    }
+    for (const [app, cmd] of [["tasks", "projects"], ["files", "requests"]] as const) expect(await vall(app, cmd, "--json")).toEqual({ rows: 250, err: "", code: 0 });
+  } finally { srv.stop(true); }
+}, 30_000);

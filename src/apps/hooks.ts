@@ -1,7 +1,7 @@
 // vall hooks: forward live webhook requests to a local server, tail, list, replay. Folded in from vall-hooks/src/cli.mjs.
 import { parse, has, str } from "../core/args";
 import { api, errorText, request } from "../core/http";
-import { CliError, die, info, log } from "../core/out";
+import { CliError, cut, die, info, log } from "../core/out";
 
 const HELP = `vall hooks <command>
 
@@ -46,7 +46,7 @@ export async function hooks(argv: string[]) {
   }
   if (cmd === "list") {
     if (!HK.test(id!)) return die("vall hooks list [hk_endpoint]", 2);
-    const r = await api<{ data: Req[] }>("hooks", "GET", `/endpoints/${id}/requests`, { query: { limit: 30 } });
+    const r = cut(await api<{ data: Req[]; nextCursor?: string | null }>("hooks", "GET", `/endpoints/${id}/requests`, { query: { limit: 30 } }));
     if (has(p, "json")) return log(JSON.stringify(r.data, null, 2));
     for (const x of r.data) log(`${x.receivedAt!.slice(0, 19).replace("T", " ")}  ${line(x)}  → ${x.responseStatus ?? "-"}  ${x.id}`);
     return;

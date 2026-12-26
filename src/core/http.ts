@@ -1,6 +1,6 @@
 // Calls to an app's documented API (/api/v1, listed in its /openapi.json) with the right bearer.
 import { bearer, envKey } from "./auth";
-import { CliError, die } from "./out";
+import { CliError, die, info } from "./out";
 import { VERSION } from "../version";
 
 export const appUrl = (app: string) =>
@@ -53,14 +53,15 @@ export async function api<T = any>(app: string, method: string, path: string, o:
   const t = await res.text();
   try { return (t ? JSON.parse(t) : undefined) as T; } catch { return t as T; }
 }
-/** Every page of a cursor-paged list ({data, nextCursor}). */
+/** Every page of a cursor-paged list ({data, nextCursor}), up to `max` rows; stopping there is said. */
 export async function all<T = any>(app: string, path: string, query: Req["query"] = {}, max = 2000): Promise<T[]> {
   const out: T[] = [];
   for (let cursor: string | undefined; out.length < max;) {
-    const p = await api<{ data: T[]; nextCursor?: string | null }>(app, "GET", path, { query: { ...query, limit: 100, cursor } });
+    const p = await api<{ data: T[]; nextCursor?: string | null }>(app, "GET", path, { query: { ...query, limit: Math.min(100, max - out.length), cursor } });
     out.push(...(Array.isArray(p) ? (p as T[]) : p.data));
     if (Array.isArray(p) || !p.nextCursor) break;
     cursor = p.nextCursor;
+    if (out.length >= max) info(`Showing ${out.length}; there are more.`);
   }
   return out;
 }

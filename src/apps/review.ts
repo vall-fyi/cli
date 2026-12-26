@@ -3,7 +3,7 @@
 import { parse, has, str } from "../core/args";
 import { writeFile } from "node:fs/promises";
 import { api, errorText, request } from "../core/http";
-import { die, info, json, log, table } from "../core/out";
+import { cut, die, info, json, log, table } from "../core/out";
 import { readText, run } from "../core/sys";
 
 const HELP = `vall review <owner/name> <pr> | <pull or merge request URL>   review a GitHub/Bitbucket/Azure DevOps PR or GitLab MR, wait, print findings
@@ -132,7 +132,7 @@ export async function review(argv: string[]) {
       return has(p, "json") ? json(r.data) : table(r.data.map((x: any) => [x.fullName, x.paused ? "paused" : "active", x.reviews, x.settings?.depth ?? ""]), ["REPOSITORY", "STATE", "REVIEWS", "DEPTH"]);
     }
     case "list": case "ls": {
-      const r = await api("review", "GET", "/reviews", { query: { repo: str(p, "repo"), pr: str(p, "pr"), limit: 30 } });
+      const r = cut(await api("review", "GET", "/reviews", { query: { repo: str(p, "repo"), pr: str(p, "pr"), limit: 30 } }), "narrow it with --repo or --pr");
       return has(p, "json") ? json(r.data) : table(r.data.map((x: any) => [x.id, `${x.repo}#${x.prNumber}`, x.status, x.findings ?? "", x.mergeRisk ?? "", String(x.createdAt).slice(0, 16).replace("T", " ")]),
         ["ID", "PULL REQUEST", "STATUS", "FINDINGS", "RISK", "CREATED"]);
     }
@@ -142,7 +142,7 @@ export async function review(argv: string[]) {
         ["ID", "REPOSITORY", "REF", "STATUS", "RISK", "FINDINGS", "CREATED"]);
     }
     case "findings": {
-      const r = await api("review", "GET", "/findings", { query: { repo: str(p, "repo"), severity: str(p, "severity"), status: str(p, "status"), category: str(p, "category"), limit: 50 } });
+      const r = cut(await api("review", "GET", "/findings", { query: { repo: str(p, "repo"), severity: str(p, "severity"), status: str(p, "status"), category: str(p, "category"), limit: 50 } }), "narrow it with --repo, --severity, --status or --category");
       return has(p, "json") ? json(r.data) : table(r.data.map((f: any) => [f.severity, f.status, f.prNumber ? `${f.repo}#${f.prNumber}` : `${f.repo} audit`, `${f.path}${f.line ? `:${f.line}` : ""}`, f.title]),
         ["SEVERITY", "STATUS", "WHERE", "FILE", "TITLE"]);
     }

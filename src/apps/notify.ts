@@ -3,7 +3,7 @@
 // VALL_NOTIFY_API_KEY (a Send-only key from Notify → Settings → API keys), or a signed-in `vall login`.
 import { parse, has, str, type Parsed } from "../core/args";
 import { api } from "../core/http";
-import { die, info, json, log, table } from "../core/out";
+import { cut, die, info, json, log, table } from "../core/out";
 
 const HELP = `vall notify <command>
 
@@ -74,7 +74,7 @@ export async function notify(argv: string[]) {
     case "get": return show(await api("notify", "GET", `/notifications/${encodeURIComponent(a1 ?? die("vall notify get <id>", 2))}`));
     case "list": {
       const r = await api("notify", "GET", "/notifications", { query: { q: str(p, "query"), state: str(p, "state"), severity: str(p, "severity"), source: str(p, "source"), limit: str(p, "limit") ?? 20 } });
-      if (r.nextCursor) info(`Showing ${r.data.length}; more match: --limit N (up to 200) or narrow it.`);
+      cut(r, "--limit N (up to 200) or narrow it");
       return out(r.data, () => r.data.length ? table(r.data.map((n: any) => [n.id, n.title.length > 50 ? `${n.title.slice(0, 49)}…` : n.title, n.severity, n.source, dlv(n)]), ["ID", "TITLE", "SEVERITY", "SOURCE", "DELIVERY"]) : log("No notifications."));
     }
     case "destinations": {
@@ -86,7 +86,7 @@ export async function notify(argv: string[]) {
       return out(r.data, () => r.data.length ? table(r.data.map((t: any) => [t.slug, t.name, t.variables.join(", ") || "–", t.enabled ? "on" : "off"]), ["SLUG", "NAME", "VARIABLES", "STATE"]) : log("No templates."));
     }
     case "dead": {
-      const r = await api("notify", "GET", "/deliveries", { query: { state: "dead", limit: 50 } });
+      const r = cut(await api("notify", "GET", "/deliveries", { query: { state: "dead", limit: 50 } }));
       return out(r.data, () => r.data.length ? table(r.data.map((d: any) => [d.id, d.destination, d.error ?? "", d.createdAt]), ["DELIVERY", "DESTINATION", "ERROR", "CREATED"]) : log("No dead letters."));
     }
     case "replay": {

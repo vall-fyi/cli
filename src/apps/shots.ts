@@ -1,7 +1,7 @@
 // vall shots: capture a page to a file, or list recent captures. Folded in from vall-shots/src/cli.mjs.
 import { parse, has, str } from "../core/args";
 import { api, errorText, request } from "../core/http";
-import { die, log, table } from "../core/out";
+import { cut, die, log, table } from "../core/out";
 
 const FLAGS: Record<string, string> = { format: "format", device: "device", width: "width", height: "height", selector: "selector", "wait-for": "waitFor",
   hide: "hide", delay: "delay", paper: "paper", margin: "margin", cache: "cache" };
@@ -16,7 +16,7 @@ export async function shots(argv: string[]) {
   const [first] = p._;
   if (has(p, "help") || !first) return log(HELP);
   if (first === "list") {
-    const r = await api("shots", "GET", "/captures", { query: { limit: 20 } });
+    const r = cut(await api("shots", "GET", "/captures", { query: { limit: 20 } }));
     if (has(p, "json")) return log(JSON.stringify(r.data, null, 2));
     return table(r.data.map((c: any) => [c.id, c.status, c.format, c.createdAt.slice(0, 16).replace("T", " "), c.url]));
   }

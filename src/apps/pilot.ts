@@ -2,7 +2,7 @@
 import { parse, has, str, type Parsed } from "../core/args";
 import { pairs } from "./notify";
 import { api, appUrl, errorText, request } from "../core/http";
-import { die, info, log } from "../core/out";
+import { cut, die, info, log } from "../core/out";
 import { createInterface } from "node:readline/promises";
 import { writeFileSync } from "node:fs";
 
@@ -177,12 +177,12 @@ export async function pilot(argv: string[]) {
       if (!r.ok) process.exitCode = 1;
       return;
     }
-    case "runs": return out((await api("pilot", "GET", "/runs")).data.map((r: any) => ({ id: r.id, kind: r.kind, title: r.title, status: r.status, createdAt: r.createdAt })));
+    case "runs": return out(cut(await api("pilot", "GET", "/runs")).data.map((r: any) => ({ id: r.id, kind: r.kind, title: r.title, status: r.status, createdAt: r.createdAt })));
     case "run": return out(await api("pilot", "GET", `/runs/${encodeURIComponent(pos[0] ?? die("vall pilot run <run id>", 2))}`));
     case "console": case "network": {
       const q: Record<string, string | number | undefined> = { browserId: str(p, "browser"), limit: num(str(p, "limit"), "--limit") ?? 50 };
       if (cmd === "network") q.tabId = tabId;
-      return out((await api("pilot", "GET", `/logs/${cmd}`, { query: q })).data);
+      return out(cut(await api("pilot", "GET", `/logs/${cmd}`, { query: q }), "--limit N (up to 200)").data);
     }
     case "ask": {
       const prompt = pos.join(" ") || die('vall pilot ask "<task>"', 2);
