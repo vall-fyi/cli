@@ -11,13 +11,20 @@ export const apiPath = (p: string) => {
   const x = p.startsWith("/") ? p : `/${p}`;
   return /^\/(api\/|openapi\.json|\.well-known\/|healthz)/.test(x) ? x : `/api/v1${x}`;
 };
+/** The same, or a whole address: `https://files.vall.fyi/f/1` is a route beside /api/v1. Only the app's own: the key goes nowhere else. */
+export function callUrl(app: string, path: string) {
+  if (!/^https?:\/\//i.test(path)) return new URL(appUrl(app) + apiPath(path));
+  const u = new URL(path), own = new URL(appUrl(app)).origin;
+  return u.origin === own ? u : die(`${u.origin} isn't ${app} (${own}): your sign-in isn't sent there.`, 2);
+}
 /** The app couldn't be reached at all (DNS, refused, timeout): vall-env run falls back to its offline cache on this. */
 export class Unreachable extends CliError {}
-export type Req = { query?: Record<string, string | number | boolean | undefined | null>; body?: unknown; headers?: Record<string, string>; raw?: BodyInit; signal?: AbortSignal };
+export type Req = { query?: Record<string, string | number | boolean | undefined | null | string[]>; body?: unknown; headers?: Record<string, string>; raw?: BodyInit; signal?: AbortSignal };
 
 export async function request(app: string, method: string, path: string, o: Req = {}): Promise<Response> {
-  const url = new URL(appUrl(app) + apiPath(path));
-  for (const [k, v] of Object.entries(o.query ?? {})) if (v !== undefined && v !== null && v !== "") url.searchParams.set(k, String(v));
+  const url = callUrl(app, path);
+  for (const [k, v] of Object.entries(o.query ?? {})) if (Array.isArray(v)) { url.searchParams.delete(k); for (const x of v) if (x !== "") url.searchParams.append(k, x); }
+    else if (v !== undefined && v !== null && v !== "") url.searchParams.set(k, String(v));
   const send = async (force: boolean) => {
     const b = await bearer(app, force);
     const headers: Record<string, string> = { authorization: `Bearer ${b.token}`, "user-agent": `vall/${VERSION}`, accept: "application/json", ...(o.headers ?? {}) };

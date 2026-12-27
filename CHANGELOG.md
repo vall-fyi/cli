@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- `vall api … -d @file` and `-d -` send the bytes as they are, with the type of the file. They were read as text, so a picture or an archive arrived damaged and the command still reported success. **If you uploaded files other than text this way, upload them again.** `vall files upload` was never affected.
+- `vall api` prints an answer that isn't JSON byte for byte, with `--raw` JSON too; a line end was added and bytes that aren't UTF-8 were replaced. `-o` was right before.
+- `vall api … -q label=one -q label=two` sends both; only the last one was sent.
+- `vall api <app>` lists the few routes beside `/api/v1` with their whole address, and `vall api <app> GET https://<app>.vall.fyi/…` calls them. A route that answers with a signed link gives the file.
 - `vall tasks archive-after -p KEY <days|never>`: when finished tasks are archived by themselves. `vall tasks list --archived=any` lists archived tasks among the others; it listed only the archived ones.
 - `vall env run --watch` restarts the command with fresh values before a dynamic secret (a database user or key with a lifetime) runs out. It only looked at versions, so the command lost its database when the time was up.
 - `vall cron exec <slug>` with a read-only key says that the key isn't given the ping address (Cron stops handing them out to keys and people who can only read) and runs the command without pings.

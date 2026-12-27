@@ -97,9 +97,11 @@ test("a download goes to disk piece by piece, gets its name when it is whole, an
   const cut = await vall(["files", "get", "8", "-o", at]);
   expect([cut.code === 0, readFileSync(at, "utf8"), readdirSync(cfg).filter((n) => n.endsWith(".part"))]).toEqual([false, "before", []]);
   const p = Bun.spawn(["bun", join(ROOT, "src/main.ts"), "files", "get", "9", "-o", link], { env, cwd: cfg, stdout: "ignore", stderr: "pipe" });
+  let most = 0; // what it holds itself: resourceUsage().maxRSS starts at what this test process holds when it starts one
+  for (let on = true; on; await Promise.race([p.exited.then(() => { on = false; }), Bun.sleep(5)])) try { most = Math.max(most, Number(readFileSync(`/proc/${p.pid}/status`, "utf8").match(/VmHWM:\s+(\d+)/)?.[1] ?? 0) / 1024); } catch { /* ended */ }
   expect([await p.exited, await new Response(p.stderr).text()]).toEqual([0, ""]);
   expect([statSync(at).size, statSync(at).mode & 0o777, lstatSync(link).isSymbolicLink()]).toEqual([BIG, 0o600, true]);
-  expect(p.resourceUsage()!.maxRSS / 2 ** 20).toBeLessThan(170); // MB; the whole file would be 200 more
+  if (process.platform === "linux") { expect(most).toBeGreaterThan(20); expect(most).toBeLessThan(170); } // MB; the whole file would be 200 more
   expect((await vall(["files", "get", "7", "-o", "/dev/null"])).code).toBe(0);
   expect((await vall(["files", "get", "9", "-o", "-"])).out.length).toBe(BIG);
 }, 60_000);
