@@ -108,7 +108,7 @@ test("export: a $ or a backtick arrives as it is, also with source .env", async 
 });
 
 test("export: JSON, quotes, backslashes and a key file are read back as they were by bash, the dotenv package and Node", async () => {
-  extra = { JSON_KEY: '{"type":"x","private_key":"-----BEGIN KEY-----\\nabc=\\n-----END KEY-----\\n","n":[1, 2]}', PRETTY: '{\n  "a": "b\\n"\n}', QUOTE: 'say "hi" # no comment', PATH_WIN: "C:\\new\\table", RE: "^\\d+\\.\\w$", DOLLAR: "a$HOME\\n", PLAIN: "two  words " };
+  extra = { JSON_KEY: '{"type":"x","private_key":"-----BEGIN KEY-----\\nabc=\\n-----END KEY-----\\n","n":[1, 2]}', PRETTY: '{\n  "a": "b\\n"\n}', QUOTE: 'say "hi" # no comment', PATH_WIN: "C:\\new\\table", RE: "^\\d+\\.\\w$", DOLLAR: "a$HOME\\n", PLAIN: "two  words ", PEM: "-----BEGIN KEY-----\nabc=\n-----END KEY-----\n" };
   const want = extra, f = `${T}/real.env`;
   try { writeFileSync(f, (await venv(["export"])).out); } finally { extra = {}; }
   const sh = Bun.spawnSync(["bash", "-c", `set -a; . ${f}; ${Object.keys(want).map((k) => `printf '%s\\0' "$${k}"`).join("; ")}`], { env: { PATH: process.env.PATH! } }).stdout.toString().split("\0").slice(0, -1);
