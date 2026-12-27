@@ -334,13 +334,16 @@ export async function pass(argv: string[]) {
       const i = kv.indexOf("=");
       if (i < 1) throw new UsageError("--set field=value");
       const k = kv.slice(0, i), val = kv.slice(i + 1);
-      if (["type", "files", "custom"].includes(k)) return die(`${k} can't be set here: use Pass in the browser.`);
+      if (["type", "files", "custom", "history", "passkeys"].includes(k) || (d[k] && typeof d[k] === "object")) return die(`${k} can't be set here: use Pass in the browser.`);
       if (k === "totp" && val && !C.parseTotp(val)) return die("totp: not a base32 secret or otpauth:// link.");
       if (val === "") delete d[k]; else d[k] = val;
     }
     const pw = newPassword(p, s, pwIn);
     if (pw) d.password = pw;
     if (!d.name) return die("An item needs a name.");
+    if (d.password && d.password !== it.d.password) { const e = C.pwRuleError(d.password, s.me.policy?.pwRules as C.PwRules | null | undefined); if (e) return die(e); }
+    const history = C.passwordHistory(it.d, d.password);
+    if (history.length) d.history = history;
     await api("pass", "PUT", `/items/${it.id}`, { body: { aad: 2, key_version: v.key_version, revision: it.revision, data: await C.sealJson(v.key, d, C.itemAad(it.id, v.id, it.revision + 1)) } });
     return log(has(p, "json") ? JSON.stringify({ id: it.id, path: `${v.name}/${d.name}` }) : `Changed ${v.name}/${d.name}`);
   }

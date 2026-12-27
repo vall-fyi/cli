@@ -61,7 +61,7 @@ test("offline cache: written after a fetch, used on 5xx and when unreachable, wi
 
 test("set KEY reads the value from stdin (one trailing newline dropped); bare KEY with others is refused", async () => {
   expect((await venv(["set", "S"], { stdin: "s3 cr=et\n" })).code).toBe(0);
-  expect(puts.at(-1)).toEqual({ path: "/api/v1/projects/p/envs/dev/vars/S", body: { secret: true, value: "s3 cr=et" } });
+  expect(puts.at(-1)).toEqual({ path: "/api/v1/projects/p/envs/dev/vars/S", body: { value: "s3 cr=et" } });
   expect((await venv(["set", "S", "T=1"])).code).toBe(2);
   // --json: the API's answer instead of a sentence (83a)
   const one = await venv(["set", "S=1", "--json"]), two = await venv(["set", "S=1", "T=2", "--json"]);

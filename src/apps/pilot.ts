@@ -48,7 +48,7 @@ const out = (x: unknown) => log(typeof x === "string" ? x : JSON.stringify(x, nu
 const num = (s: string | undefined, what: string) => {
   if (s === undefined) return undefined;
   const n = Number(s);
-  return Number.isInteger(n) ? n : die(`${what} must be a number.`, 2);
+  return s.trim() && Number.isInteger(n) ? n : die(`${what} must be a number.`, 2);
 };
 
 /** POST that also accepts 422: Pilot answers a refused or failed browser command with 422 {ok:false, error}. */

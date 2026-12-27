@@ -16,7 +16,7 @@ const help = (prog: string) => `${prog} <command> [-p project] [-e env]
   envs                              the project's environments
   ls [-v]                           variables (-v/--values: with secret values, audited)
   get KEY                           print one value
-  set KEY=VALUE …                   create or update (secret; --config for plain config)
+  set KEY=VALUE …                   create or update. A new one is a secret, an existing one stays what it is (--config or --secret changes that)
   set KEY                           the value from a hidden prompt, or stdin when piped (keeps it out of shell history)
   set --generate N KEY              the server picks a random value (never shown)
   set --sealed KEY …                seal it: only the CLI and API keys read it from then on (never a browser)
@@ -27,10 +27,10 @@ const help = (prog: string) => `${prog} <command> [-p project] [-e env]
   unset KEY …                       delete variables
   export|pull [-f FORMAT] [-o FILE] the environment as dotenv (default), shell (eval "$(…)"), json, yaml, docker (--env-file) or example (keys only);
                                     -o writes FILE (0600; --force to replace) and adds it to .gitignore in a git repo
-  import FILE                       import a .env file (- for stdin; --config imports as config)
+  import FILE                       import a .env file (- for stdin); new ones are secrets, existing ones stay what they are (--config or --secret for all)
   run [--no-cache] -- CMD [ARGS …]  run a command with the variables injected
     --watch [--interval S]          restart it when a value changes or a dynamic secret is about to run out (checks every S seconds, default 15, min 5)
-  personal [ls | set KEY=VALUE … [--config] | rm KEY …]   your own overrides on top of this environment (unprotected ones)
+  personal [ls | set KEY=VALUE … [--config|--secret] | rm KEY …]   your own overrides on top of this environment (unprotected ones)
   validate                          required keys this environment lacks (exit 1 if any)
   compare [ENV …]                   which keys each environment has and whether values match (never shows values)
   required [add KEY [--envs a,b] | rm KEY]   the project's required keys
@@ -87,7 +87,7 @@ function gitignore(file: string) {
 /** `vall env …`; also the whole of `vall-env` (src/env-main.ts), which passes prog = "vall-env". */
 export async function env(argv: string[], prog = "vall env") {
   const HELP = help(prog);
-  const p = parse(argv, { bool: ["config", "values", "force", "no-cache", "no-gitignore", "sealed", "watch", "personal"], alias: { p: "project", e: "env", v: "values", f: "format", o: "out" } });
+  const p = parse(argv, { bool: ["config", "secret", "values", "force", "no-cache", "no-gitignore", "sealed", "watch", "personal"], alias: { p: "project", e: "env", v: "values", f: "format", o: "out" } });
   const [cmd, ...args] = p._;
   if (has(p, "help") || (!cmd && !p.rest)) return log(HELP);
   const file = repoFile();
@@ -128,6 +128,9 @@ export async function env(argv: string[], prog = "vall env") {
     if (w) { if (res.headers.get("x-vall-env-cache") === "off") cache.wipe(w); else cache.write(w, m); }
     return m;
   };
+  // Not said = not sent: Env keeps a config a config; a new one is a secret.
+  if (has(p, "config") && has(p, "secret")) return die("--config or --secret, not both.", 2);
+  const kind = has(p, "config") ? false : has(p, "secret") ? true : undefined;
   switch (cmd ?? "run") {
     case "whoami": {
       const w = await api("env", "GET", "/whoami");
@@ -158,14 +161,14 @@ export async function env(argv: string[], prog = "vall env") {
     }
     case "set": {
       if (!args.length) return die(`${prog} set KEY=VALUE … | ${prog} set KEY (prompt or stdin) | ${prog} set --generate N KEY`, 2);
+      // "--generate 32x" or an empty one was no --generate: the value came from stdin, an empty one in CI
+      if (!/^\d{1,6}$/.test(str(p, "generate") ?? "0")) return die("--generate takes a length, like 32.", 2);
       const gen = Number(str(p, "generate") ?? 0);
-      // "--generate 32x" was NaN, i.e. no --generate: the value came from stdin, an empty one in CI
-      if (!Number.isInteger(gen) || gen < 0) return die("--generate takes a length, like 32.", 2);
       const bare = args.filter((a) => !a.includes("="));
       if (!gen && bare.length && args.length > 1) return die(`${bare[0]}: expected KEY=VALUE (a bare KEY reads its value from a prompt or stdin, one at a time)`, 2);
       const done: unknown[] = [], J = has(p, "json");
       for (const a of args) {
-        const i = a.indexOf("="), body: Record<string, unknown> = { secret: !has(p, "config") };
+        const i = a.indexOf("="), body: Record<string, unknown> = { secret: kind };
         if (has(p, "sealed")) { if (has(p, "config")) return die("--sealed is for secrets, not --config", 2); body.sealed = true; }
         if (gen > 0 && i >= 0) return die("--generate takes KEY, not KEY=VALUE", 2);
         if (str(p, "dynamic") !== undefined) {
@@ -239,7 +242,7 @@ export async function env(argv: string[], prog = "vall env") {
       if (args.length !== 1) return die(`${prog} import FILE (- for stdin)`, 2);
       if (project === SYSTEM) return managed("a .env file can't be imported into it");
       const src = await readExact(args[0]!).catch(() => die(`Can't read ${args[0]}.`)) ?? die(`${args[0] === "-" ? "The input" : args[0]} isn't UTF-8 text: save it as UTF-8. Nothing was imported.`);
-      const r = await api("env", "POST", envPath("/import"), { body: { dotenv: src, secret: !has(p, "config") } });
+      const r = await api("env", "POST", envPath("/import"), { body: { dotenv: src, secret: kind } });
       return has(p, "json") ? json(r) : log(`Imported ${r.imported} variables into ${project}/${envName}`);
     }
     case "run": {
@@ -276,7 +279,7 @@ export async function env(argv: string[], prog = "vall env") {
         const i = a.indexOf("=");
         const value = i >= 0 ? a.slice(i + 1) : await typedIn(a);
         const key = i < 0 ? a : a.slice(0, i);
-        const r = await api("env", "PUT", envPath(`/personal/${enc(key)}`), { body: { value, secret: !has(p, "config") } });
+        const r = await api("env", "PUT", envPath(`/personal/${enc(key)}`), { body: { value, secret: kind } });
         if (has(p, "json")) done.push(r); else log(`your override of ${key} set (v${r.version}); use it with --personal`);
       }
       if (has(p, "json")) json(done.length === 1 ? done[0] : done);

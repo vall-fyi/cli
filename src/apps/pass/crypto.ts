@@ -422,3 +422,8 @@ export async function agentAnswer(d: Record<string, any>, field: string): Promis
   else value = str(d[field]);
   return { name: String(d.name ?? ""), url: str(d.url), field, value };
 }
+/** The passwords an item had before, newest first, ten at most: a new one never throws the old one away. The same as Pass in the browser (vall-pass src/transfer.ts withHistory). */
+export function passwordHistory(was: Record<string, any>, password: unknown, at = new Date().toISOString()): { password: string; at: string }[] {
+  const had: { password: string; at: string }[] = Array.isArray(was.history) ? was.history : [];
+  return was.password && was.password !== password ? [{ password: was.password, at }, ...had.filter((x) => x.password !== was.password)].slice(0, 10) : had;
+}

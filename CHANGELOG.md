@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased
+
+- `vall pass edit` keeps the password an item had before (the last ten, as Pass in the browser does). It was thrown away. A password given with `--set password=` follows your organization's password rules.
+- `vall env set`, `import` and `personal set` no longer say "secret" for a variable that is plain config: without `--config` or `--secret`, an existing one stays what it is. A new one is a secret, as before.
+- `vall flags set <key> --rollout ""` (a CI variable that isn't set) is refused; it set the rollout to 0 %. `--value on` sets the value of a string flag to the word on.
+- `vall env set --generate ""` and `vall ci add --ttl 10m` are usage errors; the first stored an empty value, the second took the default time.
+
 ## 0.7.0
 
 **Scripts may notice:**

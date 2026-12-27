@@ -1,7 +1,7 @@
 // vall ci: the org's CI access rules (accounts → Org → CI access, vall.fyi platform/oidc.md) with a `vall login` session.
 // Owners and admins only. In CI itself, sign in with `vall login --oidc` (core/auth.ts oidcToken).
 import { existsSync, readFileSync } from "node:fs";
-import { parse, has, str } from "../core/args";
+import { parse, has, str, whole } from "../core/args";
 import { accountsJson, orgWanted, session } from "../core/auth";
 import { die, info, json, log, table } from "../core/out";
 import { readText } from "../core/sys";
@@ -41,9 +41,9 @@ export async function ci(argv: string[]) {
     }
     case "add": {
       const conditions = Object.fromEntries((p.multi.match ?? []).map((m) => { const i = m.indexOf("="); if (i < 1) die(`--match ${m}: use claim=pattern`, 2); return [m.slice(0, i), m.slice(i + 1)]; }));
-      const jf = str(p, "jwks");
+      const jf = str(p, "jwks"), ttl = whole(p, "ttl"); // "10m" was no time at all: the rule got the default
       const body = { name: str(p, "name"), provider: str(p, "provider") ?? "github", issuer: str(p, "issuer"), audience: str(p, "audience"), conditions, scopes: p.multi.scope ?? [],
-        ttl: str(p, "ttl") ? Number(str(p, "ttl")) * 60 : undefined, expiresAt: str(p, "expires"), allowPr: has(p, "allow-pr"),
+        ttl: ttl === undefined ? undefined : ttl * 60, expiresAt: str(p, "expires"), allowPr: has(p, "allow-pr"),
         jwks: jf ? (existsSync(jf) ? readFileSync(jf, "utf8") : die(`No such file: ${jf}`, 2)) : undefined };
       const r = await call("POST", "/rules", body);
       return has(p, "json") ? json(r) : info(`Added rule ${r.name} (${r.id}).`);
