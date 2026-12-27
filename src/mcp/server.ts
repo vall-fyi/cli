@@ -10,6 +10,7 @@ import { CliError } from "../core/out";
 import { sendFeedback, thanks } from "../commands/feedback";
 import { VERSION } from "../version";
 import { globMatch, type Resolved } from "./config";
+import { rank } from "./find";
 import * as PassAgent from "../apps/pass/request";
 
 export type Tool = { name: string; description?: string; inputSchema?: unknown; annotations?: { readOnlyHint?: boolean; [k: string]: unknown }; [k: string]: unknown };
@@ -79,7 +80,7 @@ const APP_ARG = { app: { type: "string", description: "App id from vall_apps (ta
 export const EXPLORE: Tool[] = [
   { name: "vall_apps", description: "The vAll apps you can use here, with a one-line summary, how many MCP tools each has and which are loaded. Start here, then vall_enable the apps you need.",
     inputSchema: { type: "object", properties: {} }, annotations: { ...RO, title: "vAll apps" } },
-  { name: "vall_find_tool", description: "Search every vAll app's tools by keyword (name and description), loaded or not. Returns <app>_<tool> names; vall_enable the app to use them.",
+  { name: "vall_find_tool", description: "Search every vAll app's tools, loaded or not: say what you want to do, in everyday words. Best match first. Returns <app>_<tool> names; vall_enable the app to use them.",
     inputSchema: { type: "object", properties: { query: { type: "string", description: "Words to look for, e.g. \"create task\" or \"send notification\"" }, app: { type: "string", description: "Only this app" } }, required: ["query"] },
     annotations: { ...RO, title: "Find a vAll tool" } },
   { name: "vall_enable", description: "Load an app's tools (named <app>_<tool>). The tool list changes right after.",
@@ -193,25 +194,16 @@ export function createServer(o: { settings: Resolved; backend: Backend; notify: 
   }
 
   async function findTool(a: any) {
-    const words = String(a?.query ?? "").toLowerCase().split(/\s+/).filter(Boolean);
-    if (!words.length) return text("Give a query, e.g. {\"query\": \"create task\"}.", true);
+    const query = String(a?.query ?? "").trim();
+    if (!query) return text("Give a query, e.g. {\"query\": \"create task\"}.", true);
     await signedIn();
     const only = a?.app ? String(a.app).toLowerCase() : null;
     const ids = only ? [only] : (await apps()).map((x) => x.id);
-    const hits: { score: number; line: string }[] = [];
-    await Promise.all(ids.map(async (app) => {
-      const l = await listed(app);
-      if (!("tools" in l)) return;
-      for (const t of exposed(app, l.tools)) {
-        const name = t.name.toLowerCase(), desc = String(t.description ?? "").toLowerCase();
-        const score = words.reduce((s, w) => s + (name.includes(w) ? 3 : 0) + (desc.includes(w) ? 1 : 0) + (app === w ? 2 : 0), 0);
-        if (words.every((w) => name.includes(w) || desc.includes(w) || app === w)) hits.push({ score,
-          line: `- ${t.name}${enabled.has(app) ? "" : " (vall_enable " + app + ")"}${isReadOnly({ ...t, name: t._orig }) ? " [read]" : " [write]"}: ${String(t.description ?? "").split("\n")[0]!.slice(0, 200)}` });
-      }
-    }));
-    hits.sort((x, y) => y.score - x.score);
-    return text(hits.length ? hits.slice(0, 25).map((h) => h.line).join("\n") + (hits.length > 25 ? `\n(${hits.length - 25} more: narrow the query)` : "")
-      : `No tool matches "${words.join(" ")}"${only ? ` in ${only}` : ""}. vall_apps lists the apps.`);
+    const lists = await Promise.all(ids.map(async (app) => { const l = await listed(app); return "tools" in l ? exposed(app, l.tools).map((tool) => ({ app, tool: { ...tool, name: tool._orig, full: tool.name } })) : []; }));
+    const hits = rank(query, lists.flat());
+    return text(hits.length ? hits.slice(0, 25).map(({ app, tool, action, about }) =>
+      `- ${tool.full}${action ? ` {"action": "${action}"}` : ""}${enabled.has(app) ? "" : ` (vall_enable ${app})`}${isReadOnly(tool) ? " [read]" : " [write]"}: ${about.slice(0, 200)}`).join("\n") + (hits.length > 25 ? `\n(${hits.length - 25} more: narrow the query)` : "")
+      : `No tool matches "${query}"${only ? ` in ${only}` : ""}. vall_apps lists the apps.`);
   }
 
   async function enable(a: any, on: boolean) {

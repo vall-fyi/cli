@@ -28,6 +28,7 @@
 
 New:
 
+- `vall mcp`: `vall_find_tool` understands everyday words ("create a survey", "move file", "out of office"), looks at arguments too, and puts tools that delete or disconnect last unless they were asked for. Operations inside grouped tools (Video, Frame) are found one by one.
 - `vall feedback "<text>" --app <app>` tells us what is broken or missing. Agents have the same in `vall mcp`: `vall_feedback`, always listed.
 - `vall pass save "GitHub" --reason "…" --generate` and `pass_ask_to_save` in `vall mcp`: an agent that made a login asks you to save it. The password is encrypted on your computer; you pick the vault in Pass.
 - `vall tasks archive`, `restore` and `list --archived`.
