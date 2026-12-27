@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.7.1
 
 - `vall pass edit` keeps the password an item had before (the last ten, as Pass in the browser does). It was thrown away. A password given with `--set password=` follows your organization's password rules.
 - `vall env set`, `import` and `personal set` no longer say "secret" for a variable that is plain config: without `--config` or `--secret`, an existing one stays what it is. A new one is a secret, as before.
