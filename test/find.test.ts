@@ -139,3 +139,12 @@ test("quick enough to ask often", () => {
   rank("warm up", all); const t = performance.now(); for (let i = 0; i < 10; i++) rank("send a reminder to a customer", all);
   expect((performance.now() - t) / 10).toBeLessThan(150);
 });
+
+test("a question is answered by a tool that reads; asking for a change still finds the one that changes", () => {
+  const first = (app: string, q: string) => { const h = rank(q, all.filter((x) => x.app === app))[0]!; return h.tool.name + (h.action ? `:${h.action}` : ""); };
+  for (const [app, q, want] of [["wiki", "show deleted pages", "list_trash"], ["frame", "list projects", "project_read:list"], ["video", "list projects", "project_read:list"],
+    ["wiki", "trash a page", "trash_page"], ["write", "publish my document", "publish_document"], ["social", "change a scheduled post", "update_post"]])
+    expect(`${app}: ${q} → ${first(app!, q!)}`).toBe(`${app}: ${q} → ${want}`);
+  for (const [app, q] of [["write", "search my documents"], ["ai", "find a conversation"], ["social", "what is scheduled"], ["mail", "show scheduled emails"], ["docs", "preview a page"]])
+    expect(`${app}: ${q} → ${first(app!, q!)}`).toMatch(/→ (list|get|read|search|find|preview)_/);
+});

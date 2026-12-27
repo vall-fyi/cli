@@ -37,6 +37,12 @@ const CHANGES = new Set(["update", "edit", "change", "set"].map(stem));
 /** Verbs that fit nearly everything: a tool that lacks one is still a good answer. */
 const THIN = /^(take|put|give|get|see|show|do|run|have|let|look|check|make)$/;
 
+/** Somebody who only wants to see something: it starts like that and names nothing to do ("show deleted pages", not "find a post and delete it"). */
+const ASKS = /^(?:(?:please|can|could|you|i|want|need|would|like|to|me|just) )*(?:show|list|find|search|see|look|view|browse|read|count|what|which|who|whose|when|where|how (?:many|much))\b/;
+const DOES = /\b(?:create|make|add|update|edit|change|modify|set|rename|delete|remove|restore|undo|move|send|publish|cancel|assign|invite|archive|unarchive|pause|resume|start|stop|turn|enable|disable|replace|write|upload|import|merge|approve|reject|dismiss|mark|schedule|connect|disconnect|revoke|pay|refund|book)\b/;
+const READS = new Set("list get read search find show see view count preview check query lookup compare export download".split(" ").map(stem));
+const writes = (d: Doc<Findable>) => { const hint = d.tool.annotations?.readOnlyHint; return d.action || hint === undefined ? !READS.has(d.name[0]!) : hint === false; };
+
 const split = (s: string) => s.replace(/([a-z])([A-Z])/g, "$1 $2").toLowerCase().normalize("NFKD").replace(/[^\p{L}\p{N}]+/gu, " ").split(" ").filter(Boolean);
 const stems = (s: string) => new Set(split(s).map(stem));
 const near = new Map<string, Map<string, number>>();
@@ -69,6 +75,7 @@ export function rank<T extends Findable>(query: string, tools: { app: string; to
   // "new presentation": new is filler beside a verb, the verb itself without one
   if (all.includes("new") && !raw.some((w) => near.get(stem("create"))!.has(stem(w)) || w === "create")) raw.unshift("create");
   if (!raw.length) return [];
+  const asks = ASKS.test(all.join(" ")) && !DOES.test(all.join(" "));
   const words = raw.map(stem), gone = words.some((w) => w === DEL || near.get(DEL)!.has(w));
   const docs = tools.flatMap((x) => docsOf(x.app, x.tool));
   // how rare a word is among these tools: "file" says little in Files, "expiry" a lot
@@ -88,7 +95,8 @@ export function rank<T extends Findable>(query: string, tools: { app: string; to
     const share = met / total; if (!share) continue;
     // the whole name said is better than a name with more in it: create_task before create_task_template
     const score = (sum / total + 4 * used.size / d.name.length + (at(d, words[0]!) === 10 && d.name[0] === words[0] ? 1 : 0) + home) * share ** 2 * (d.harsh.length && !gone && !d.harsh.some((w) => used.has(w)) ? 0.45 : 1) * (d.name.some((w) => ASIDE.has(w) && !used.has(w)) ? 0.75 : 1);
-    (share < 0.5 ? far : hits).push({ app: d.app, tool: d.tool, action: d.action, about: d.about, score });
+    // a question isn't answered by changing something; of two tools with the same operation the one that only reads
+    (share < 0.5 ? far : hits).push({ app: d.app, tool: d.tool, action: d.action, about: d.about, score: score * (!asks ? 1 : writes(d) ? 0.4 : d.action && !/_read$/.test(d.tool.name) ? 0.9 : 1) });
   }
   if (!hits.length) hits = far; // nothing has half of the words: the nearest, rather than nothing
   hits.sort((a, b) => b.score - a.score || a.tool.name.length - b.tool.name.length || (a.app + a.tool.name < b.app + b.tool.name ? -1 : 1));
