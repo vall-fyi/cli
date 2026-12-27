@@ -92,6 +92,13 @@ test("other everyday words, in one app and over all of them", () => {
   * | receive webhooks | hooks_create_endpoint
   * | check if my website is down | monitor_create_check,monitor_list_checks
   * | create a changelog entry | release_create_release,docs_add_changelog_entry
+  * | send an email to a customer | mail_create_conversation
+  * | email my colleague | mail_create_conversation
+  * | write to a client | mail_create_conversation
+  * | send an invoice to a client | invoice_send_invoice
+  * | find a customer by email | contacts_list_contacts
+  * | is my website down | monitor_create_check
+  * | the site went down | monitor_create_check
   * | make a qr code | links_get_link_qr
   * | transcribe an audio file | audio_transcribe_clip,audio_create_project,captions_create_project
   * | send a reminder to a client who hasn't paid | invoice_remind_invoice,invoice_send_or_remind_invoices
