@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- `vall review local` started in a folder of the repository sends the new files of the whole repository, by their names from its top. Those elsewhere were left out without a word. Before the first commit it sends files as they are now, not as they were when added.
+
 ## 0.8.0
 
 **Scripts may notice:**

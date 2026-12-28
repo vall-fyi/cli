@@ -1,7 +1,7 @@
 // Answers that looked fine but weren't (AGENTS-1592): a wrapped backup that never ran, a gate that passed code nobody read, a flag
 // switched off by a typo, a report file with an error in it. The real program against stand-ins.
 import { afterAll, expect, test } from "bun:test";
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -75,6 +75,22 @@ test("review local: new files that are left out are named", async () => {
   Bun.spawnSync(["rm", `${repo}/a.ts`]); const n = sent.length;
   expect([(await vall(["review", "local", "-r", "a/b", "--gate", "major"], repo)).code, (await vall(["review", "local", "-r", "a/b"], repo)).code, sent.length]).toEqual([1, 0, n]);
 }, 30_000);
+
+test("review local: from a folder, a worktree or a submodule the whole repository is sent, by its own names", async () => {
+  const g = (cwd: string, ...a: string[]) => { const r = Bun.spawnSync(["git", "-c", "user.name=t", "-c", "user.email=t@example.test", "-c", "protocol.file.allow=always", ...a], { cwd }); if (r.exitCode) throw new Error(r.stderr.toString()); };
+  const paths = async (cwd: string) => { const r = await vall(["review", "local", "-r", "a/b", "--json"], cwd); expect([cwd, r.code]).toEqual([cwd, 0]); return { r, names: [...sent.at(-1)!.body.diff.matchAll(/^\+\+\+ b\/(.*)$/gm)].map((m: any) => m[1]).sort() }; };
+  const lib = mkdtempSync(join(T, "lib-")), repo = mkdtempSync(join(T, "n-"));
+  for (const d of [lib, repo]) { mkdirSync(`${d}/sub`); writeFileSync(`${d}/old.ts`, "1\n"); g(d, "init", "-q"); g(d, "add", "."); }
+  writeFileSync(`${repo}/old.ts`, "now\n"); await paths(repo); expect(sent.at(-1)!.body.diff).toContain("+now"); // added, then changed, no commit yet
+  for (const d of [lib, repo]) g(d, "commit", "-qam", "one");
+  g(repo, "submodule", "add", "-q", lib, "mod"); g(repo, "commit", "-qm", "mod"); g(repo, "worktree", "add", "-q", `${repo}-w`);
+  mkdirSync(`${repo}-w/sub`); mkdirSync(`${repo}/mod/sub`);
+  for (const d of [repo, `${repo}-w`, `${repo}/mod`]) { writeFileSync(`${d}/old.ts`, "2\n"); writeFileSync(`${d}/sub/new.ts`, "3\n"); writeFileSync(`${d}/other.ts`, "4\n"); writeFileSync(`${d}/pic.png`, new Uint8Array([0, 1])); }
+  for (const d of [`${repo}-w`, `${repo}/mod`, `${repo}/mod/sub`, `${repo}-w/sub`]) { const x = await paths(d); expect([d, x.names]).toEqual([d, ["old.ts", "other.ts", "sub/new.ts"]]); expect(x.r.err).toContain("pic.png (binary)"); }
+  expect((await paths(`${repo}/sub`)).names).toEqual((await paths(repo)).names);
+  writeFileSync(`${repo}/sub/š.ts`, "5\n"); g(repo, "config", "diff.noprefix", "true"); const own = (await paths(repo)).names; g(repo, "config", "--unset", "diff.noprefix"); g(repo, "config", "diff.mnemonicPrefix", "true");
+  const all = ["mod", "old.ts", "other.ts", "sub/new.ts", "sub/š.ts"]; expect([own, (await paths(repo)).names]).toEqual([all, all]);
+}, 60_000);
 
 test("review audit -o: an error isn't written as the report", async () => {
   const r = await vall(["review", "audit", "a/b", "-o", "report.md"]);

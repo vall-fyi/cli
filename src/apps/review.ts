@@ -56,16 +56,19 @@ export function remoteRepo(url: string): string | null {
 const MAX_UNTRACKED = 200_000;
 /** The working copy's changes as one unified diff: `git diff HEAD` (or `--cached`), plus new untracked text files. */
 export function localDiff(o: { staged: boolean; untracked: boolean; /** gets the new files that are left out, with the reason */ left?: string[] }): string {
-  const git = (...a: string[]) => run(["git", ...a]);
-  if (!git("rev-parse", "--is-inside-work-tree").ok) throw new Error("Not inside a git repository.");
+  if (run(["git", "rev-parse", "--is-inside-work-tree"]).out.trim() !== "true") throw new Error("Not inside a git repository.");
+  const top = run(["git", "rev-parse", "--show-toplevel"]).out.replace(/\n$/, ""); // from a folder, ls-files knows only that folder
+  const git = (...a: string[]) => run(["git", "-c", "core.quotePath=off", "-C", top, ...a]);
   const head = git("rev-parse", "--verify", "HEAD").ok;
-  const d = o.staged ? git("diff", "--cached", "--no-color", "--no-ext-diff") : head ? git("diff", "HEAD", "--no-color", "--no-ext-diff") : git("diff", "--cached", "--no-color", "--no-ext-diff");
+  const base = head ? "HEAD" : git("hash-object", "-t", "tree", "/dev/null").out.trim(); // no commit yet: git's empty tree
+  const plain = ["--no-color", "--no-ext-diff", "--no-textconv", "--src-prefix=a/", "--dst-prefix=b/"]; // whatever this person's git is set to
+  const d = git("diff", o.staged ? "--cached" : base, ...plain);
   let out = d.out;
   if (o.untracked && !o.staged) {
     const files = git("ls-files", "--others", "--exclude-standard", "-z").out.split("\0").filter(Boolean);
     if (files.length > 300) o.left?.push(`${files.length - 300} new files after the first 300`);
     for (const f of files.slice(0, 300)) {
-      const u = run(["git", "diff", "--no-index", "--no-color", "--", "/dev/null", f]); // exits 1 when there is a difference
+      const u = git("diff", "--no-index", ...plain, "--", "/dev/null", f); // exits 1 when there is a difference
       const bin = /^Binary files .* differ$/m.test(u.out) && !u.out.includes("\n@@ ");
       if (bin || u.out.length > MAX_UNTRACKED) o.left?.push(`${f} (${bin ? "binary" : `over ${MAX_UNTRACKED / 1000} KB`})`);
       else out += (out && !out.endsWith("\n") ? "\n" : "") + u.out;
