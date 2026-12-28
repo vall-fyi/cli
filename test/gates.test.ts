@@ -12,6 +12,10 @@ const srv: ReturnType<typeof Bun.serve> = Bun.serve({ port: 0, async fetch(q): P
   if (p.startsWith("/ping/")) { pings.push(p); if (!p.endsWith("/start") && pingFails-- > 0) return new Response("", { status: 503 }); return new Response("ok"); }
   if (p === "/api/v1/heartbeats") return cronAway ? new Response("", { status: 502 }) : Response.json({ data: [{ id: "1", slug: "nightly", pingUrl: `${srv.url}ping/T` }, { id: "2", slug: "readonly", pingUrl: null }] });
   if (q.method !== "GET") sent.push({ path: p, body: await q.json().catch(() => null) });
+  if (p === "/api/v1/heartbeats/import") { // as Cron answers: data for the job lines, the crontab whole
+    const rows: string[] = sent.at(-1)!.body.crontab.replace(/\s+$/, "").split("\n"), data = rows.flatMap((l, i) => /^[\d*]/.test(l) ? [{ line: i + 1 }] : []);
+    for (const d of data) rows[d.line - 1] = rows[d.line - 1]!.replace(/^((?:\S+\s+){5})(.*)$/, "$1( $2 ); ping");
+    return Response.json({ data, skipped: [{ line: 5, text: "@reboot x", reason: "@reboot has no schedule to watch" }], crontab: rows.join("\n") + "\n" }, { status: 201 }); }
   if (p === "/api/v1/audits/5" && u.searchParams.get("format")) return Response.json({ error: { code: "upstream_error", message: "Not now." } }, { status: 502 });
   if (p === "/api/v1/audits" || p === "/api/v1/audits/5") return Response.json({ id: "5", url: "u", repo: "a/b", status: "done", findingList: [] });
   if (p.startsWith("/api/v1/reviews")) return Response.json({ id: "4", repo: "a/b", prNumber: 1, status, error: status === "skipped" ? "Too large" : null, findingList: [] });
@@ -45,6 +49,13 @@ test("cron exec: a stopped job tells the command and pings its end; a lost end p
   p.kill("SIGTERM");
   expect(await p.exited).toBe(143); expect(readFileSync(`${T}/bye`, "utf8")).toBe("bye\n");
   expect(pings).toEqual(["/ping/T/start", "/ping/T/143", "/ping/T/143", "/ping/T/143"]);
+}, 30_000);
+
+test("cron sync: a crontab with comments, variables and skipped lines comes back whole and is installed", async () => {
+  const f = `${T}/crontab`, was = "# m h dom mon dow command\nPATH=/bin\n\n0 3 * * * a.sh\n@reboot x\nMAILTO=ops@example.test\n*/5 * * * * b.sh # often\n", now = was.replace("a.sh", "( a.sh ); ping").replace("b.sh # often", "( b.sh # often ); ping");
+  writeFileSync(f, was); const shown = await vall(["cron", "sync", "--file", f]);
+  expect([shown.code, shown.out, readFileSync(f, "utf8") === was]).toEqual([0, now, true]); expect(shown.err).toContain("line 5 skipped: @reboot"); expect(shown.err).toContain("2 heartbeats synced");
+  expect((await vall(["cron", "sync", "--file", f, "--apply"])).code).toBe(0); expect(readFileSync(f, "utf8")).toBe(now);
 }, 30_000);
 
 test("review --gate: only a finished review passes; not with --no-wait", async () => {

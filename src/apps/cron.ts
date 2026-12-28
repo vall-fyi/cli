@@ -94,9 +94,8 @@ export async function cron(argv: string[]) {
       const tz = str(p, "tz") ?? Intl.DateTimeFormat().resolvedOptions().timeZone;
       const r = await api("cron", "POST", "/heartbeats/import", { body: { crontab: text, sync: true, timezone: tz, environment: where.env, project: where.project,
         graceSec: whole(p, "grace") } });
-      // Lines that aren't jobs (comments, VAR=…, @reboot, skipped ones) stay as they were; job lines are replaced in place.
-      const byLine = new Map<number, string>(r.crontab.trim().split("\n").map((l: string, i: number) => [r.data[i].line, l]));
-      const merged = text.replace(/\n$/, "").split("\n").map((l, i) => byLine.get(i + 1) ?? l).join("\n") + "\n";
+      const merged: string = r.crontab; // the whole file: lines that aren't jobs (comments, VAR=…, @reboot, skipped ones) as they were
+      if (typeof merged !== "string" || !merged.trim()) return die("Cron sent no crontab back: nothing installed.", 1);
       for (const s of r.skipped) info(`line ${s.line} skipped: ${s.reason}`);
       if (!has(p, "apply")) return out({ ...r, crontab: merged }, () => { info(`${r.data.length} heartbeats synced. Install with --apply, or:`); log(merged.trimEnd()); });
       if (file) { await Bun.write(file, merged); return out({ ...r, crontab: merged, file }, () => info(`${r.data.length} heartbeats synced; ${file} rewritten.`)); }

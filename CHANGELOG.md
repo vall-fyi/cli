@@ -8,6 +8,7 @@
 - An option that takes one value, given twice with different values, is refused. The last one won.
 - `vall logout --help` prints help. It signed you out.
 - `vall env import --folder` is refused: the folder was never used, everything went to the top level.
+- `vall cron sync` works on a crontab with comments, `PATH=` or lines Cron can't watch. It stopped with "undefined is not an object" after making the heartbeats, and installed nothing. Run it again: the heartbeats made then are used, not doubled.
 - `vall pilot ask --screenshot` works without a value, as the help says.
 - `vall pass request --wait` and `save --wait` take whole seconds; `30s` was read as 600, and `2m` as no wait.
 
