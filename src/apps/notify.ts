@@ -2,7 +2,7 @@
 // package and its `notify()` (telegram-notif packages/client): scripts and CI run `vall notify send …` with
 // VALL_NOTIFY_API_KEY (a Send-only key from Notify → Settings → API keys), or a signed-in `vall login`.
 import { parse, has, str, type Parsed } from "../core/args";
-import { api } from "../core/http";
+import { api, poll } from "../core/http";
 import { cut, die, info, json, log, table } from "../core/out";
 
 const HELP = `vall notify <command>
@@ -65,7 +65,7 @@ export async function notify(argv: string[]) {
       let g: any = n;
       for (let i = 0; i < 30 && (g.deliveries?.waiting ?? 1) > 0 && g.status !== "unrouted" && g.status !== "grouped"; i++) {
         await new Promise((r) => setTimeout(r, 1000));
-        g = await api("notify", "GET", `/notifications/${n.id}`);
+        g = await poll("notify", `/notifications/${n.id}`, {}, 20_000);
       }
       show(g);
       if (g.deliveries?.dead) process.exitCode = 1;

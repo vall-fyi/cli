@@ -1,7 +1,7 @@
 // vall pilot: drive your own Chrome (the Pilot extension) through Pilot's API. Folded in from vall-pilot/cli/pilot.ts.
 import { parse, has, str, type Parsed } from "../core/args";
 import { pairs } from "./notify";
-import { api, appUrl, errorText, request } from "../core/http";
+import { api, poll, appUrl, errorText, request } from "../core/http";
 import { cut, die, info, log } from "../core/out";
 import { createInterface } from "node:readline/promises";
 import { writeFileSync } from "node:fs";
@@ -194,7 +194,7 @@ export async function pilot(argv: string[]) {
       const { runId } = await api("pilot", "POST", "/agent/run", { body: { browserId: await browser(), tabId, prompt, mode, maxSteps, attachScreenshot: has(p, "screenshot") } });
       const tty = !!process.stdin.isTTY && !!process.stderr.isTTY, steps: unknown[] = [];
       for (let since = 0, asked = false; ;) {
-        const e = await api("pilot", "GET", "/agent/events", { query: { runId, since } });
+        const e = await poll("pilot", "/agent/events", { runId, since });
         since = e.cursor;
         for (const ev of e.events) {
           if (ev.type === "tool") { steps.push({ tool: ev.tool, args: ev.args, ok: ev.ok }); info(`${ev.ok ? "✓" : "✗"} ${ev.tool} ${ev.resultSummary ?? ""}`); }

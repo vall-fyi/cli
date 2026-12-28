@@ -2,7 +2,7 @@
 // gate for CI. Queues through Review's public API (POST /api/v1/reviews, /api/v1/audits), waits, prints the findings.
 import { parse, has, str } from "../core/args";
 import { writeFile } from "node:fs/promises";
-import { api, errorText, request } from "../core/http";
+import { api, poll, errorText, request } from "../core/http";
 import { cut, die, info, json, log, table } from "../core/out";
 import { readText, run } from "../core/sys";
 
@@ -89,7 +89,7 @@ async function wait(path: string, timeoutS: number) {
   const t = Date.now();
   let told = "";
   for (;;) {
-    const x = await api("review", "GET", path);
+    const x = await poll("review", path);
     if (DONE.has(x.status)) return x;
     if (x.status !== told) {
       told = x.status;

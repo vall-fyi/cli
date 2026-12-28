@@ -1,6 +1,7 @@
 // Calls to an app's documented API (/api/v1, listed in its /openapi.json) with the right bearer.
 import { bearer, envKey } from "./auth";
 import { CliError, die, info } from "./out";
+import { sleep } from "./sys";
 import { VERSION } from "../version";
 
 export const appUrl = (app: string) =>
@@ -59,6 +60,15 @@ export async function api<T = any>(app: string, method: string, path: string, o:
   if (res.status === 204) return undefined as T;
   const t = await res.text();
   try { return (t ? JSON.parse(t) : undefined) as T; } catch { return t as T; }
+}
+/** `api` GET for a loop that waits on a server's work: a deploy or a dropped network in between (up to a minute) doesn't end the wait. */
+export async function poll<T = any>(app: string, path: string, query: Req["query"] = {}, graceMs = 60_000): Promise<T> {
+  for (const until = Date.now() + graceMs; ;) {
+    try { const res = await request(app, "GET", path, { query }); if (![502, 503, 504].includes(res.status)) { if (res.ok) return await res.json() as T; return die(await errorText(app, res), res.status === 401 || res.status === 403 ? 4 : 1); } }
+    catch (e) { if (!(e instanceof Unreachable)) throw e; }
+    if (Date.now() > until) return api<T>(app, "GET", path, { query });
+    await sleep(Math.min(2000, graceMs / 10));
+  }
 }
 /** Every page of a cursor-paged list ({data, nextCursor}), up to `max` rows; stopping there is said. */
 export async function all<T = any>(app: string, path: string, query: Req["query"] = {}, max = 2000): Promise<T[]> {
