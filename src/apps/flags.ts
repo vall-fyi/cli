@@ -13,7 +13,7 @@ const HELP = `vall flags <command> [-p project] [-e env]
       [--rollout-by attr] [--note text]
   eval [key] [-c/--ctx attr=value …] [--context '{"userId":"u1"}']
   stale [--days 30]                     flags that serve one value to everyone
-  schedule <key> on|off|<value> --at 2026-12-24T09:00:00Z [--note text]
+  schedule <key> on|off|<value> --at <time, like 2027-06-01T09:00:00Z> [--note text]
 
 Project: -p or VALL_FLAGS_PROJECT. Env: -e, VALL_FLAGS_ENV, default prod.`;
 const enc = encodeURIComponent;
