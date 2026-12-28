@@ -59,7 +59,9 @@ async function post(path: string, body: unknown) {
   return r.json() as Promise<any>;
 }
 
-export const SPEC = { multi: ["input"], bool: ["hosted", "wait"], alias: { b: "browser", t: "tab", o: "out" } };
+export const SPEC = { multi: ["input"], bool: ["hosted", "wait", "screenshot"], alias: { b: "browser", t: "tab", o: "out" }, common: "browser tab frame", cmds: {
+  text: "max", click: "selector", type: "selector text", picker: "wait", route: "block fulfill status content-type body", "frame trace": "out", "run-workflow": "input hosted minutes", hosted: "minutes wait",
+  "console network": "limit", ask: "mode screenshot max-steps", schedule: "name cron prompt workflow mode url tz", "": "" } };
 /** run-workflow's body: --input name=value (repeatable) → inputs for the workflow's {{name}} placeholders. */
 export const runBody = (p: Parsed, browserId: string, tabId?: number) =>
   ({ browserId, tabId, inputs: p.multi.input?.length ? pairs(p.multi.input, "--input") : undefined });

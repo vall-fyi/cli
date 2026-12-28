@@ -1,5 +1,16 @@
 # Changelog
 
+## Unreleased
+
+**Scripts may notice:**
+
+- An option a command doesn't know is refused before anything is read or sent (exit code 2), with the nearest one named. It was ignored: `vall tasks archive -p WEB --stats Shipped`, a typo for `--status`, archived every done column. This is so for every command.
+- An option that takes one value, given twice with different values, is refused. The last one won.
+- `vall logout --help` prints help. It signed you out.
+- `vall env import --folder` is refused: the folder was never used, everything went to the top level.
+- `vall pilot ask --screenshot` works without a value, as the help says.
+- `vall pass request --wait` and `save --wait` take whole seconds; `30s` was read as 600, and `2m` as no wait.
+
 ## 0.7.1
 
 - `vall pass edit` keeps the password an item had before (the last ten, as Pass in the browser does). It was thrown away. A password given with `--set password=` follows your organization's password rules.

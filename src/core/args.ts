@@ -1,12 +1,36 @@
 // Small argv parser shared by every command: positionals, --flag value, --flag=value, boolean switches, repeatable flags,
 // short aliases, and everything after "--" kept apart (for `vall env run -- cmd`).
 export type Parsed = { _: string[]; f: Record<string, string | true>; multi: Record<string, string[]>; rest: string[] | null };
-export type Spec = { bool?: string[]; multi?: string[]; alias?: Record<string, string> };
+/** `cmds`: the flags of each command ("ls list": "env project"; "" = no command, or one that isn't listed), `common`: those of all.
+ *  Anything else is refused before the command runs: a typo sent the request without it, for example for every column, not one. */
+export type Spec = { bool?: string[]; multi?: string[]; alias?: Record<string, string>; cmds?: Record<string, string>; common?: string };
+const words = (s = "") => s.split(" ").filter(Boolean);
+/** Letters to add, drop or change to get from one name to the other. */
+function apart(a: string, b: string) {
+  let row = Array.from({ length: b.length + 1 }, (_, i) => i);
+  for (let i = 1; i <= a.length; i++) { const last = row; row = [i]; for (let j = 1; j <= b.length; j++) row[j] = Math.min(last[j]! + 1, row[j - 1]! + 1, last[j - 1]! + (a[i - 1] === b[j - 1] ? 0 : 1)); }
+  return row[b.length]!;
+}
+function known(cmd: string | undefined, used: Map<string, string>, spec: Spec) {
+  if (!spec.cmds || used.has("help")) return;
+  const list = Object.entries(spec.cmds).find(([k]) => cmd && words(k).includes(cmd))?.[1] ?? spec.cmds[""];
+  if (list === undefined) return; // no such command: it says so itself, and sends nothing
+  const all = ["json", ...words(spec.common), ...words(list)];
+  for (const [name, typed] of used) {
+    if (all.includes(name)) continue;
+    const [d, near] = all.map((x) => [apart(name, x), x] as const).sort((a, b) => a[0] - b[0])[0]!;
+    throw new UsageError(`Unknown option ${typed}${cmd && list !== spec.cmds[""] ? ` for ${cmd}` : ""}, nothing was done. ${name.length > 1 && d <= Math.max(1, Math.floor(name.length / 3)) ? `Did you mean --${near}?` : `It takes ${all.map((x) => `--${x}`).join(", ")}.`}`);
+  }
+}
 
 export function parse(argv: string[], spec: Spec = {}): Parsed {
   const out: Parsed = { _: [], f: {}, multi: {}, rest: null };
   const bool = new Set(["help", "json", ...(spec.bool ?? [])]), multi = new Set(spec.multi ?? []);
-  const alias: Record<string, string> = { h: "help", ...(spec.alias ?? {}) };
+  const alias: Record<string, string> = { h: "help", ...(spec.alias ?? {}) }, used = new Map<string, string>();
+  const one = (name: string, val: string | true) => {
+    if (out.f[name] !== undefined && out.f[name] !== val) throw new UsageError(`--${name} is given twice, with different values. It takes one.`);
+    out.f[name] = val;
+  };
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i]!;
     if (a === "--") { out.rest = argv.slice(i + 1); break; }
@@ -15,14 +39,16 @@ export function parse(argv: string[], spec: Spec = {}): Parsed {
     else if (/^-[a-zA-Z]$/.test(a)) name = alias[a.slice(1)] ?? a.slice(1);
     else { out._.push(a); continue; }
     name = alias[name] ?? name;
-    if (bool.has(name)) { out.f[name] = val === undefined ? true : val; continue; }
+    if (!used.has(name)) used.set(name, a.split("=")[0]!);
+    if (bool.has(name)) { one(name, val === undefined ? true : val); continue; }
     if (val === undefined) {
-      if (i + 1 >= argv.length) throw new UsageError(`--${name} needs a value`);
+      if (i + 1 >= argv.length) { known(out._[0], used, spec); throw new UsageError(`--${name} needs a value`); }
       val = argv[++i]!;
     }
     if (multi.has(name)) (out.multi[name] ??= []).push(val);
-    else out.f[name] = val;
+    else one(name, val);
   }
+  known(out._[0], used, spec);
   return out;
 }
 export class UsageError extends Error {}

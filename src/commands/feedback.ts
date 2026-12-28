@@ -18,7 +18,7 @@ export async function sendFeedback(f: Feedback, mcp?: { agent: string }): Promis
 export const thanks = (r: { num: number; duplicate: boolean }) => r.duplicate ? `Already sent today as #${r.num}; it counts once.` : `Sent as #${r.num}. Thank you.`;
 
 export async function feedback(argv: string[]) {
-  const p = parse(argv);
+  const p = parse(argv, { cmds: { "": "app url" } });
   if (has(p, "help")) return log(`vall feedback "<text>" [--app <app>] [--url <page>]
 
 Tells the people who build vAll what is broken or missing. Without --app it is about vall itself.

@@ -45,7 +45,7 @@ async function bodyOf(d: string): Promise<{ raw: BodyInit; type: string }> {
 }
 
 export async function apiCmd(argv: string[]) {
-  const p = parse(argv, { bool: ["raw", "include"], multi: ["query", "header"], alias: { d: "data", q: "query", H: "header", o: "output", X: "method", i: "include" } });
+  const p = parse(argv, { bool: ["raw", "include"], multi: ["query", "header"], alias: { d: "data", q: "query", H: "header", o: "output", X: "method", i: "include" }, cmds: { "": "raw include query header data output method" } });
   const [app, m1, p1] = p._;
   if (has(p, "help") || !app) return log(HELP);
   if (!/^[a-z][a-z0-9-]*$/.test(app)) return die(`"${app}" isn't an app id (vall apps lists them).`, 2);

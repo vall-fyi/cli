@@ -39,7 +39,8 @@ export function listQuery(p: ReturnType<typeof parse>) {
 }
 
 export async function tasks(argv: string[]) {
-  const p = parse(argv, { bool: ["done", "archived"], multi: ["label"], alias: { p: "project", n: "limit" } });
+  const p = parse(argv, { bool: ["done", "archived"], multi: ["label"], alias: { p: "project", n: "limit" }, cmds: { "projects show assign comment done restore unarchive": "",
+    "list ls": "project status assignee label priority q done archived limit", my: "limit", "add create": "project status assignee priority label due description", move: "position", archive: "project status", "archive-after": "project" } });
   const [cmd, a, ...more] = p._;
   if (has(p, "help") || !cmd) return log(HELP);
   const out = (x: unknown, text: () => void) => (has(p, "json") ? json(x) : text());

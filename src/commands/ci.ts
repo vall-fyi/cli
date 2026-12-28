@@ -28,7 +28,7 @@ async function call(method: string, path: string, body?: unknown) {
 }
 
 export async function ci(argv: string[]) {
-  const p = parse(argv, { bool: ["allow-pr"], multi: ["match", "scope"] });
+  const p = parse(argv, { bool: ["allow-pr"], multi: ["match", "scope"], cmds: { "rules ls on off repin rm delete test": "", add: "name provider match scope issuer audience ttl expires allow-pr jwks" } });
   const [cmd, arg] = p._;
   if (has(p, "help") || !cmd) return log(HELP);
   switch (cmd) {

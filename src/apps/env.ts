@@ -87,7 +87,9 @@ function gitignore(file: string) {
 /** `vall env …`; also the whole of `vall-env` (src/env-main.ts), which passes prog = "vall-env". */
 export async function env(argv: string[], prog = "vall env") {
   const HELP = help(prog);
-  const p = parse(argv, { bool: ["config", "secret", "values", "force", "no-cache", "no-gitignore", "sealed", "watch", "personal"], alias: { p: "project", e: "env", v: "values", f: "format", o: "out" } });
+  const p = parse(argv, { bool: ["config", "secret", "values", "force", "no-cache", "no-gitignore", "sealed", "watch", "personal"], alias: { p: "project", e: "env", v: "values", f: "format", o: "out" }, common: "project env",
+    cmds: { "projects envs seal unset validate compare whoami": "", ls: "values reason folder personal", get: "reason", set: "config secret generate sealed folder dynamic ttl scopes", "export pull": "format out force no-gitignore reason folder personal no-cache",
+      import: "config secret", run: "no-cache watch interval reason folder personal", personal: "config secret", required: "envs", init: "force", "": "no-cache watch interval reason folder personal" } });
   const [cmd, ...args] = p._;
   if (has(p, "help") || (!cmd && !p.rest)) return log(HELP);
   const file = repoFile();

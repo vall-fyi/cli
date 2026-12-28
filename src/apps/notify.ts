@@ -51,7 +51,8 @@ const dlv = (n: any) => [n.deliveries?.ok ? `${n.deliveries.ok} delivered` : "",
   n.deliveries?.dead ? `${n.deliveries.dead} dead` : "", n.status === "grouped" ? "grouped" : n.status === "unrouted" ? "no route" : ""].filter(Boolean).join(", ") || "–";
 
 export async function notify(argv: string[]) {
-  const p = parse(argv, { bool: ["silent", "wait", "all"], multi: ["tag", "to", "var", "button"], alias: { m: "message", s: "severity", q: "query", t: "type" } });
+  const p = parse(argv, { bool: ["silent", "wait", "all"], multi: ["tag", "to", "var", "button"], alias: { m: "message", s: "severity", q: "query", t: "type" }, cmds: {
+    send: "message severity url type tag to route template var button silent key wait", list: "query state severity source limit", "get destinations templates dead": "", replay: "all" } });
   const [cmd, a1] = p._;
   if (has(p, "help") || !cmd) return log(HELP);
   const out = (x: unknown, text: () => void) => (has(p, "json") ? json(x) : text());

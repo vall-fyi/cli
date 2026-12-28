@@ -12,7 +12,7 @@ const HELP = `vall shots <url> [-o file|-] [--format png|jpeg|webp|pdf] [--devic
 vall shots list                       recent captures`;
 
 export async function shots(argv: string[]) {
-  const p = parse(argv, { bool: Object.keys(SWITCHES), alias: { o: "out" } });
+  const p = parse(argv, { bool: Object.keys(SWITCHES), alias: { o: "out" }, cmds: { list: "", "": ["out", ...Object.keys(FLAGS), ...Object.keys(SWITCHES)].join(" ") } });
   const [first] = p._;
   if (has(p, "help") || !first) return log(HELP);
   if (first === "list") {
@@ -23,8 +23,7 @@ export async function shots(argv: string[]) {
   const q: Record<string, string> = { url: first };
   for (const [k, v] of Object.entries(p.f)) {
     if (FLAGS[k] && typeof v === "string") q[FLAGS[k]!] = v;
-    else if (SWITCHES[k] && v === true) q[SWITCHES[k]!] = "true";
-    else if (!["out", "json", "help"].includes(k)) return die(`Unknown option --${k}.\n\n${HELP}`, 2);
+    else if (SWITCHES[k] && has(p, k)) q[SWITCHES[k]!] = "true";
   }
   const r = await request("shots", "GET", "/shot", { query: q, headers: { accept: "*/*" } });
   if (!r.ok) return die(await errorText("shots", r));

@@ -154,7 +154,8 @@ export async function listFiles(o: { q?: string; bin?: boolean; folder?: string;
   return r.data as any[];
 }
 export async function files(argv: string[]) {
-  const p = parse(argv, { bool: ["link", "bin", "forever", "all"], alias: { o: "out", q: "query", e: "expires" } });
+  const p = parse(argv, { bool: ["link", "bin", "forever", "all"], alias: { o: "out", q: "query", e: "expires" }, cmds: { "upload up": "expires max folder name link", "ls list": "query bin folder all", "get download": "out",
+    "rm delete": "forever", share: "expires max password to name", request: "expires max-files message password", requests: "" } });
   const [cmd, ...args] = p._;
   if (has(p, "help") || !cmd) return log(HELP);
   if (cmd === "upload" || cmd === "up") {

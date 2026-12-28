@@ -8,7 +8,7 @@ import { resolveSettings, userFile } from "../mcp/config";
 import { serveStdio } from "../mcp/server";
 
 export async function token(argv: string[]) {
-  const p = parse(argv);
+  const p = parse(argv, { cmds: { "": "" } });
   if (has(p, "help")) return log("vall token [--org <handle>]\n\nPrints a new access token (1 hour, one org, works with every vAll app's API and MCP) and nothing else.\nExample: curl -H \"Authorization: Bearer $(vall token)\" https://tasks.vall.fyi/api/v1/projects");
   if (p._.length) return die(`vall token takes no arguments (got ${p._[0]})`, 2);
   if (!signedIn()) return die("Not signed in. Run `vall login` (CI: `vall login --oidc`).", 4);
@@ -36,7 +36,7 @@ Precedence: flags > .vall/mcp.toml > profile > explore; read_only and exclude ad
 Explore tools stay available either way.`;
 
 export async function mcp(argv: string[]) {
-  const p = parse(argv, { bool: ["read-only", "check"] });
+  const p = parse(argv, { bool: ["read-only", "check"], cmds: { "": "profile apps read-only check" } });
   if (has(p, "help")) return log(MCP_HELP);
   if (p._.length) return die(`vall mcp: unexpected ${p._[0]} (vall mcp --help)`, 2);
   const apps = str(p, "apps");

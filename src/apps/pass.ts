@@ -262,7 +262,9 @@ async function request(item: string | undefined, p: ReturnType<typeof parse>) {
   log(typeof v === "string" ? v : JSON.stringify(v, null, 2));
 }
 export async function pass(argv: string[]) {
-  const p = parse(argv, { multi: ["set"], bool: ["yes", "password-stdin", "generate", "confirm", "json"] });
+  const p = parse(argv, { multi: ["set"], bool: ["yes", "password-stdin", "generate", "confirm", "json"], cmds: { "ls otp vaults members mkvault": "", get: "field",
+    add: "username url notes totp generate length password-stdin type", edit: "set generate length password-stdin", "rm unshare role": "yes", share: "role yes", "ssh-agent": "vault socket confirm idle",
+    request: "query vault field reason wait", save: "reason username url vault generate password-stdin wait yes" } });
   const [cmd, ref, a3, a4] = p._;
   if (cmd === "request" && !has(p, "help")) return request(ref, p);
   if (cmd === "save" && !has(p, "help")) return save(ref, p);

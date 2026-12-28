@@ -28,7 +28,7 @@ const newer = (a: string, b: string) => { // a > b, semver-ish
 };
 
 export async function update(argv: string[]) {
-  const p = parse(argv, { bool: ["check", "force"] });
+  const p = parse(argv, { bool: ["check", "force"], cmds: { "": "check force version" } });
   if (has(p, "help")) return log("vall update [--check] [--version x.y.z] [--force]\n\nInstalled with npm or bun: updates the global @vall.fyi/cli package. A standalone binary: replaced with the release's.");
   const exe = process.execPath;
   if (/node_modules[\\/]@vall\.fyi[\\/]cli-/.test(exe)) return viaPackageManager(exe, str(p, "version")?.replace(/^v/, ""), has(p, "check"), has(p, "force"));

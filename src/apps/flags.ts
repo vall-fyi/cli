@@ -27,7 +27,8 @@ const typed = (s: string, type?: string) => {
 const context = (s: string) => { let x: unknown; try { x = JSON.parse(s); } catch {} return x && typeof x === "object" && !Array.isArray(x) ? x as Record<string, unknown> : die(`--context takes a JSON object, like '{"userId":"u1"}'.`, 2); };
 
 export async function flags(argv: string[]) {
-  const p = parse(argv, { multi: ["c"], alias: { p: "project", e: "env", ctx: "c" } });
+  const p = parse(argv, { multi: ["c"], alias: { p: "project", e: "env", ctx: "c" }, common: "project env",
+    cmds: { "projects list get": "", create: "type default description", set: "value rollout rollout-by note", eval: "c context", stale: "days", schedule: "at note" } });
   const [cmd, key, val] = p._;
   if (has(p, "help") || !cmd) return log(HELP);
   const project = str(p, "project") ?? process.env.VALL_FLAGS_PROJECT, envName = str(p, "env") ?? process.env.VALL_FLAGS_ENV ?? "prod";

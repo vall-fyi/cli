@@ -44,7 +44,8 @@ export function verifyReceipt(r: Record<string, string>, pem: string): string[] 
 }
 
 export async function links(argv: string[]) {
-  const p = parse(argv, { bool: ["org-site", "yes"], alias: { q: "query", o: "output", y: "yes" } });
+  const p = parse(argv, { bool: ["org-site", "yes"], alias: { q: "query", o: "output", y: "yes" }, cmds: { shorten: "code title tags campaign org-site expires max-clicks",
+    list: "query tag filter sort limit", "get inspect pause resume check seal campaigns import": "", delete: "yes", "stats analytics": "from to", export: "tag filter output", receipt: "key" } });
   const [cmd, a1, a2] = p._;
   if (has(p, "help") || !cmd) return log(HELP);
   const out = (x: unknown, text: () => void) => (has(p, "json") ? json(x) : text());

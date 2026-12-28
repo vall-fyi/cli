@@ -59,7 +59,7 @@ async function ping(url: string, body?: Uint8Array, tries = 1) {
 const SIGNALS = { SIGHUP: 1, SIGINT: 2, SIGTERM: 15 } as const;
 
 export async function cron(argv: string[]) {
-  const p = parse(argv, { bool: ["apply"], alias: { e: "env", p: "project", t: "tag" } });
+  const p = parse(argv, { bool: ["apply"], alias: { e: "env", p: "project", t: "tag" }, cmds: { "ls list": "env project tag", "run projects": "", sync: "env project tz grace file apply", exec: "env" } });
   const [cmd, a1] = p._;
   if (has(p, "help") || !cmd) return log(HELP);
   const out = (x: unknown, text: () => void) => (has(p, "json") ? json(x) : text());

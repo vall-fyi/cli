@@ -32,7 +32,7 @@ export function checksOf(doc: unknown): { checks: Record<string, unknown>[]; pru
 }
 
 export async function monitor(argv: string[]) {
-  const p = parse(argv, { bool: ["prune", "dry-run"], alias: { f: "file" } });
+  const p = parse(argv, { bool: ["prune", "dry-run"], alias: { f: "file" }, cmds: { apply: "file prune dry-run", "list test-alert": "" } });
   const [cmd, arg] = p._;
   if (has(p, "help") || !cmd) return log(HELP);
   if (cmd === "list") {

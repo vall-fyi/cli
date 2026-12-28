@@ -117,7 +117,8 @@ function finish(x: any, gate: string | undefined, asJson: boolean) {
 }
 
 export async function review(argv: string[]) {
-  const p = parse(argv, { bool: ["full", "no-wait", "staged", "no-untracked"], alias: { r: "repo", o: "out" } });
+  const p = parse(argv, { bool: ["full", "no-wait", "staged", "no-untracked"], alias: { r: "repo", o: "out" }, cmds: { "repos show": "", "list ls": "repo pr", audits: "repo", findings: "repo severity status category",
+    local: "repo staged no-untracked base title diff-file gate no-wait timeout depth ai", audit: "ref gate out no-wait timeout", "": "depth full ai gate no-wait timeout" } });
   const [cmd, a, b] = p._;
   if (has(p, "help") || !cmd) return log(HELP);
   const gate = str(p, "gate");

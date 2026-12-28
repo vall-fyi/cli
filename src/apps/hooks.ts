@@ -35,7 +35,7 @@ function outgoing(r: Req, body: string | undefined, enc: string | undefined, url
 }
 
 export async function hooks(argv: string[]) {
-  const p = parse(argv, { bool: ["respond", "no-path"] });
+  const p = parse(argv, { bool: ["respond", "no-path"], cmds: { "list tail": "", listen: "forward respond strip-prefix no-path", exec: "respond", replay: "to" } });
   const [cmd, id] = p._;
   if (has(p, "help") || !cmd) return log(HELP);
   if (cmd === "list" && !id) {
