@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.8.0
 
 **Scripts may notice:**
 
@@ -8,6 +8,8 @@
 - An option that takes one value, given twice with different values, is refused. The last one won.
 - `vall logout --help` prints help. It signed you out.
 - `vall env import --folder` is refused: the folder was never used, everything went to the top level.
+- `vall-env export` writes a value of several lines (a key file) in single quotes with real line breaks, so `source .env` reads it as it is. It wrote `\n`.
+- `vall_find_tool` (`vall mcp`) answers a question with tools that read, not ones that change something.
 - `vall cron sync` works on a crontab with comments, `PATH=` or lines Cron can't watch. It stopped with "undefined is not an object" after making the heartbeats, and installed nothing. Run it again: the heartbeats made then are used, not doubled.
 - `vall pilot ask --screenshot` works without a value, as the help says.
 - `vall pass request --wait` and `save --wait` take whole seconds; `30s` was read as 600, and `2m` as no wait.
