@@ -1,6 +1,6 @@
 // vall pass: Pass items from the terminal. Downloads ciphertext and decrypts it here with your master password (and Secret Key);
 // writes are encrypted here too: the server only ever gets ciphertext and keys sealed to public keys. crypto.ts is a copy of Pass's.
-import { parse, has, str, UsageError } from "../core/args";
+import { parse, has, str, whole, UsageError } from "../core/args";
 import { all, api } from "../core/http";
 import { die, info, log, table } from "../core/out";
 import { configDir, readJson, writeJson } from "../core/config";
@@ -236,21 +236,23 @@ async function save(name: string | undefined, p: ReturnType<typeof parse>) {
   const reason = str(p, "reason");
   if (!name || !reason) throw new UsageError("vall pass save \"Name\" --reason \"why\" [--username U] [--url U] [--generate | --password-stdin] [--wait 600]");
   if (has(p, "generate") && has(p, "password-stdin")) throw new UsageError("--generate or --password-stdin, not both");
+  const wait = whole(p, "wait") ?? 0; // before anything is asked: "2m" was NaN, and it didn't wait
   const password = has(p, "password-stdin") ? await readStdin() : undefined;
   if (password === "") return die("No password on stdin.", 2);
   const r = await R.save({ name, reason, username: str(p, "username"), url: str(p, "url"), vault: str(p, "vault"), client: process.env.VALL_AGENT_NAME || "vall CLI", password, generate: has(p, "generate") }, has(p, "yes"));
   info(`Save it in Pass: ${r.approveUrl}`);
   if (r.password && !has(p, "json")) log(r.password); // before waiting: it's needed to sign up
-  const wait = Number(str(p, "wait") ?? 0), status = wait > 0 ? await R.saveStatus(r.id, Math.min(3600, wait)) : r.status;
+  const status = wait > 0 ? await R.saveStatus(r.id, Math.min(3600, wait)) : r.status;
   if (has(p, "json")) log(JSON.stringify({ id: r.id, status, approve_url: r.approveUrl, ...(r.password ? { password: r.password } : {}) }, null, 2));
   if (wait > 0 && status !== "saved") return die(status === "pending" ? "Not saved yet. The request waits 7 days." : `Request ${status}.`, 1);
 }
 async function request(item: string | undefined, p: ReturnType<typeof parse>) {
   const reason = str(p, "reason"), query = str(p, "query");
   if (!reason || (!item && !query)) throw new UsageError("vall pass request ITEM_ID | --query \"what\" --reason \"why\" [--field password] [--wait 600]");
+  const wait = whole(p, "wait") ?? 600;
   const r = await R.ask({ item, query, vault: str(p, "vault"), field: str(p, "field"), reason, client: process.env.VALL_AGENT_NAME || "vall CLI" });
   info(r.codeRequired ? `Waiting for approval in Pass. Type this code there to approve:\n\n    ${r.code}\n\n${r.approveUrl}` : `Waiting for approval in Pass. Code: ${r.code}\n${r.approveUrl}`);
-  const out = await R.wait(r.id, Math.min(3600, Math.max(10, Number(str(p, "wait") ?? 600) || 600)));
+  const out = await R.wait(r.id, Math.min(3600, Math.max(10, wait)));
   if (!out.answer) {
     if (out.status === "pending") await api("pass", "DELETE", `/agent-requests/${r.id}`).catch(() => {});
     return die(out.status === "pending" ? "Not approved in time (request cancelled)." : `Request ${out.status}.`, 1);

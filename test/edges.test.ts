@@ -38,7 +38,7 @@ const srv = Bun.serve({
 afterAll(() => { srv.stop(true); rmSync(cfg, { recursive: true, force: true }); });
 const cfg = mkdtempSync(join(tmpdir(), "vall-edges-"));
 const env = { ...process.env, VALL_CONFIG_DIR: cfg, VALL_KEYRING: "0", VALL_API_KEY: "vk_test", VALL_FILES_URL: `http://localhost:${srv.port}`,
-  VALL_TASKS_URL: `http://localhost:${srv.port}`, VALL_LINKS_URL: `http://localhost:${srv.port}`, VALL_ENV_URL: `http://localhost:${srv.port}`, VALL_ENV_CACHE_TTL: "0" };
+  VALL_TASKS_URL: `http://localhost:${srv.port}`, VALL_LINKS_URL: `http://localhost:${srv.port}`, VALL_ENV_URL: `http://localhost:${srv.port}`, VALL_ENV_CACHE_TTL: "0", VALL_PASS_URL: `http://localhost:${srv.port}` };
 async function vall(args: string[], stdin?: string, bin = "src/main.ts") {
   const p = Bun.spawn(["bun", join(ROOT, bin), ...args], { env, cwd: cfg, stdin: stdin === undefined ? "ignore" : new TextEncoder().encode(stdin), stdout: "pipe", stderr: "pipe" });
   const [out, err, code] = await Promise.all([new Response(p.stdout).arrayBuffer(), new Response(p.stderr).text(), p.exited]);
@@ -159,3 +159,10 @@ test("output over 64 KB arrives whole when piped, also to a slow reader; a reade
     const cut = await run(`$V --json | head -n 1`); expect(cut.out).toBe("[\n"); expect(cut.code).not.toBe(124); // 124: still waiting
   } finally { srv.stop(true); }
 }, 60_000);
+test("vall pass request/save --wait 2m: said at once, nothing asked for (it waited 600 seconds, or not at all)", async () => {
+  const n = seen.length;
+  for (const a of [["pass", "request", "7", "--reason", "x", "--wait", "2m"], ["pass", "save", "Shop", "--reason", "x", "--wait", "2m"]]) {
+    const r = await vall(a); expect([r.code, r.err]).toEqual([2, expect.stringContaining("--wait takes a whole number.")]);
+  }
+  expect(seen.length).toBe(n);
+}, 20_000);
