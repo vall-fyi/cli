@@ -34,7 +34,7 @@ export function showText(t: any): string {
 }
 /** `vall tasks list` flags → GET /tasks query. --done means done tasks only (the API's done=done; "true" was ignored). */
 export function listQuery(p: ReturnType<typeof parse>) {
-  return { project: str(p, "project"), status: str(p, "status"), assignee: str(p, "assignee"), label: p.multi.label?.join(","), q: str(p, "q"),
+  return { project: str(p, "project"), status: str(p, "status"), assignee: str(p, "assignee"), label: p.multi.label, q: str(p, "q"),
     priority: str(p, "priority"), done: has(p, "done") ? "done" : undefined, archived: has(p, "archived") ? str(p, "archived") ?? "true" : undefined, limit: str(p, "limit") ?? 50 };
 }
 
