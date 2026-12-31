@@ -148,3 +148,6 @@ test("a question is answered by a tool that reads; asking for a change still fin
   for (const [app, q] of [["write", "search my documents"], ["ai", "find a conversation"], ["social", "what is scheduled"], ["mail", "show scheduled emails"], ["docs", "preview a page"]])
     expect(`${app}: ${q} → ${first(app!, q!)}`).toMatch(/→ (list|get|read|search|find|preview)_/);
 });
+test("a cell is a range of one (AGENTS-3148)", () => {
+  const sheets = all.filter((x) => x.app === "sheets"); for (const q of ["update cell", "update cells"]) expect([q, rank(q, sheets)[0]!.tool.name]).toEqual([q, "write_range"]);
+});

@@ -47,6 +47,7 @@ const split = (s: string) => s.replace(/([a-z])([A-Z])/g, "$1 $2").toLowerCase()
 const stems = (s: string) => new Set(split(s).map(stem));
 const near = new Map<string, Map<string, number>>();
 for (const group of SAME) { const g = [...new Set(group.split(" ").map(stem))]; for (const a of g) for (const b of g) if (a !== b) { if (!near.has(a)) near.set(a, new Map()); near.get(a)!.set(b, 0.6); } }
+near.get("cell")!.set(stem("range"), 0.95); // a cell is a range of one: "update cell" is write_range, not update_table
 
 const DEL = stem("delete");
 /** Beside the thing itself: trying it, doing it again, asking for the yes. */
