@@ -19,10 +19,16 @@ const SAME = [
   "cancel stop abort", "complete finish done close tick", "close archive resolve", "block unsubscribe spam ban", "request ask", "news newsletter campaign", "website site page web url", "desk support helpdesk ticket", "assign give delegate owner", "upload attach import", "download export save", "schedule plan later time", "invite add member", "publish live release deploy open", "open report raise create", "pause disable mute snooze", "resume enable reopen",
   "form survey questionnaire quiz poll", "deck presentation slideshow slides powerpoint pptx pitch", "workbook spreadsheet excel sheet", "range cell row column value data", "document doc page article note", "document article blog post", "email mail message conversation letter", "contact person customer client lead", "deal opportunity sale",
   "booking appointment meeting call event slot", "availability office vacation holiday away absence hours free busy", "task todo issue ticket card", "ticket conversation case request", "checklist subtask item", "project board workspace", "file attachment asset", "picture image photo", "video clip film movie", "audio voice sound podcast",
-  "invoice bill", "payment money paid charge", "refund reimburse", "link url address short", "shorten create", "webhook hook callback", "variable var env environment secret credential", "password login credential pass vault", "remind reminder nudge", "cycle sprint iteration", "every daily weekly hourly schedule cron recurring", "rollout percent percentage rule flag", "backup snapshot database restore", "flag toggle feature", "monitor uptime check", "incident outage down", "cron job recurring", "label tag", "comment feedback remark", "template preset", "version history revision", "stat statistic analytic report number insight", "notification notify alert", "subtitle caption transcript", "member people user teammate", "folder directory", "channel room", "screenshot shot capture snap", "draw stroke outline shape path line", "color colour", "price cost plan", "chart graph plot", "backup snapshot", "question field",
+  "invoice bill", "payment money paid charge", "refund reimburse", "link url address short", "shorten create", "webhook hook callback", "variable var env environment secret credential", "password login credential pass vault", "remind reminder nudge", "cycle sprint iteration", "every daily weekly hourly schedule cron recurring", "rollout percent percentage rule flag", "backup snapshot database restore", "flag toggle feature", "monitor uptime check", "incident outage down", "cron job recurring", "label tag", "comment feedback remark", "template preset", "version history revision", "stat statistic analytic report number insight", "notification notify alert", "subtitle caption transcript", "member people user teammate", "folder directory", "channel room", "screenshot shot capture snap", "draw stroke outline shape path line", "color colour", "price cost plan", "chart graph plot", "backup snapshot", "question field", "testimonial review rating", "voiceover narration speech", "traffic stat statistic analytic",
 ];
 /** Phrases whose words mean something else one by one. */
 const PHRASES: [RegExp, string][] = [[/\bout of (the )?office\b|\bdays? off\b|\btime off\b|\bnot available\b/g, " availability "], [/\bon[- ]call\b/g, " oncall "], [/['’]/g, ""], [/\bback(ing)? up\b/g, " backup "], [/\broll(ing)? out\b/g, " rollout "], [/\bput back\b|\bbring back\b|\bget back\b/g, " restore "], [/\bto-?dos?\b/g, " todo "], [/\be-mails?\b/g, " email "], [/\bset up\b/g, " create "], [/\bget rid of\b/g, " delete "], [/\bturn off\b|\bswitch off\b/g, " disable "], [/\bturn on\b|\bswitch on\b/g, " enable "], [/\bsign up\b/g, " signup "],
+  // what everybody calls it, and what it is called here
+  [/\bbuttons?\b(?=.*\b(?:link|bio) page\b|.*\blink[- ]in[- ]bio\b)/g, " block "], [/\blink page\b|\blink[- ]in[- ]bio\b|\blinktree\b/g, " bio page "], [/^ (?:a |the )?voice[- ]?overs? $/g, " generate voiceover "], [/\bvoice[- ]overs?\b/g, " voiceover "], [/ back ?up (?:my |our |the |a )(?=.*\w)/g, " create backup source "],
+  [/\b(?:put|show|embed|add|display) (?:.+ )?(?:testimonials|reviews) (?:on|to|in) (?:my |our |the |a )?(?:web ?)?(?:site|page)\b/g, " reviews widget embed "], [/\b(?:clean|trace|redraw|sharpen)(?: up)? (?:my |our |the |a |this )*logo\b/g, " vectorize "],
+  [/\b(?:web ?)?site (?:visitors|visits|traffic)\b|\b(?:visitors|visits|traffic) (?:to|on|of) (?:my |our |the )?(?:web ?)?site\b|\bpeople visit(?:ed)? (?:my |our |the )?(?:web ?)?site\b/g, " stats metric traffic "],
+  // when, not what
+  [/\b(?:this|last) (?:week|month|year)\b/g, " "],
   // who gets it isn't what it is about: a mail to a customer isn't a customer
   [/\b(send .+?) to (?:a |an |the |my |our |some |all )*(?:customer|client|person|colleague|teammate|user|friend)s?\b/g, " $1 "], [/^ (?:email|write to) (?:a |an |the |my |our |some |all )*(?:customer|client|person|colleague|teammate|user|friend)s?\b/g, " send email "], [/^ message (?:a |an |the |my |our |some |all )*(?:customer|client|person|colleague|teammate|user|friend)s?\b/g, " send message "],
   [/\b(web)?(site|server|page|app|service|domain)s? (is |are |went |goes )?(down|offline|unreachable|not responding)\b/g, " monitor check $&"]];
@@ -43,6 +49,8 @@ const DOES = /\b(?:create|make|add|update|edit|change|modify|set|rename|delete|r
 const READS = new Set("list get read search find see view count preview check query lookup compare export download".split(" ").map(stem));
 const writes = (d: Doc<Findable>) => { const hint = d.tool.annotations?.readOnlyHint; return d.action || hint === undefined ? !READS.has(d.name[0]!) : hint === false; };
 
+/** What to do, not what with: a tool that has only this of the question isn't about it ("remove background" isn't every remove). */
+const VERBS = new Set(SAME.slice(0, SAME.indexOf("form survey questionnaire quiz poll")).flatMap((g) => g.split(" ")).filter((w) => DOES.test(w) || THIN.test(w) || HARSH.test(w)).map((w) => stem(w)));
 const split = (s: string) => s.replace(/([a-z])([A-Z])/g, "$1 $2").toLowerCase().normalize("NFKD").replace(/[^\p{L}\p{N}]+/gu, " ").split(" ").filter(Boolean);
 const stems = (s: string) => new Set(split(s).map(stem));
 const near = new Map<string, Map<string, number>>();
@@ -83,23 +91,26 @@ export function rank<T extends Findable>(query: string, tools: { app: string; to
   const rare = words.map((w) => { const n = docs.reduce((s, d) => s + (at(d, w) >= 4 ? 1 : 0), 0);
     if (!docs.some((d) => d.name.includes(w) || d.appWord === w || [...(near.get(w) ?? [])].some(([x]) => d.name.includes(x)))) return 0.4; // no tool is called that: what it's about ("pricing"), not what to do
     return Math.min(2.2, 1 + Math.log10((docs.length + 1) / (n + 1)) / 2) * (THIN.test(raw[words.indexOf(w)]!) ? 0.4 : 1); });
+  const things = words.some((w) => !VERBS.has(w));
   let hits: Hit<T>[] = []; const far: Hit<T>[] = [];
   for (const d of docs) {
-    let sum = 0, met = 0, total = 0, home = 0; const used = new Set<string>();
+    let sum = 0, met = 0, total = 0, home = 0, about = !things; const used = new Set<string>();
     words.forEach((w, i) => {
       let best = at(d, w), by = w;
       for (const [s, k] of near.get(w) ?? []) { const v = at(d, s) * k; if (v > best) { best = v; by = s; } }
       if (best < 7 && CHANGES.has(d.name[0]!) && byArg.get(w)?.some((x) => d.args.has(x))) best = 7;
       if (d.appWord === w || near.get(w)?.has(d.appWord)) { home = 4; best = Math.max(best, 8); } // the app is about it
-      if (best) { met += rare[i]!; if (d.name.includes(by)) used.add(by); } sum += best * rare[i]!; total += rare[i]!;
+      if (best) { met += rare[i]!; about ||= !VERBS.has(w); if (d.name.includes(by)) used.add(by); } sum += best * rare[i]!; total += rare[i]!;
     });
     const share = met / total; if (!share) continue;
     // the whole name said is better than a name with more in it: create_task before create_task_template
-    const score = (sum / total + 4 * used.size / d.name.length + (at(d, words[0]!) === 10 && d.name[0] === words[0] ? 1 : 0) + home) * share ** 2 * (d.harsh.length && !gone && !d.harsh.some((w) => used.has(w)) ? 0.45 : 1) * (d.name.some((w) => ASIDE.has(w) && !used.has(w)) ? 0.75 : 1);
+    const score = (sum / total + 4 * used.size / d.name.length + (at(d, words[0]!) === 10 && d.name[0] === words[0] ? 1 : 0) + home) * share ** 2 * (about ? 1 : 0.4) * (d.harsh.length && !gone && !d.harsh.some((w) => used.has(w)) ? 0.45 : 1) * (d.name.some((w) => ASIDE.has(w) && !used.has(w)) ? 0.75 : 1);
     // a question isn't answered by changing something; of two tools with the same operation the one that only reads
     (share < 0.5 ? far : hits).push({ app: d.app, tool: d.tool, action: d.action, about: d.about, score: score * (!asks ? 1 : writes(d) ? 0.3 : d.action && !/_read$/.test(d.tool.name) ? 0.9 : 1) });
   }
   if (!hits.length) hits = far; // nothing has half of the words: the nearest, rather than nothing
   hits.sort((a, b) => b.score - a.score || a.tool.name.length - b.tool.name.length || (a.app + a.tool.name < b.app + b.tool.name ? -1 : 1));
+  // Over many apps a grouped tool gives its two best operations: the others would push away what other apps have.
+  if (tools.some((x) => x.app !== tools[0]!.app)) { const n = new Map<T, number>(); hits = hits.filter((h) => { const k = (n.get(h.tool) ?? 0) + 1; n.set(h.tool, k); return k <= 2; }); }
   const top = hits[0]?.score ?? 0; return hits.filter((h) => h.score >= top * 0.3); // what is far from the best only hides it
 }

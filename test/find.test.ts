@@ -119,6 +119,33 @@ test("other everyday words, in one app and over all of them", () => {
   social | post now | create_post
   cron | every day at 9 | create_job`)).toEqual([]);
 });
+test("everyday words that led to another app (AGENTS-3751)", () => {
+  expect(misses(`
+  * | add a button to my link page | bio_create_page_block
+  * | put a button on my link in bio | bio_create_page_block
+  * | remove background | thumbs_cut_out_picture
+  * | remove the background of a photo | thumbs_cut_out_picture
+  * | voice over | audio_generate_speech
+  * | make a voice-over | audio_generate_speech
+  * | website visitors this week | stats_get_metric,stats_query_metric
+  * | how many people visited my site | stats_query_metric
+  * | traffic by country | stats_get_breakdown
+  * | backup my database | backups_create_source
+  * | back up our server | backups_create_source
+  * | put testimonials on my site | reviews_get_widget
+  * | show reviews on my website | reviews_get_widget
+  * | clean a logo | vector_vectorize_document
+  * | trace a logo to svg | vector_vectorize_document
+  * | add a logo to my invoice | invoice_add_logo
+  * | run a backup this week | backups_run_backup
+  * | restore my backup | backups_restore_snapshot,backups_list_restores,backups_restore_source
+  * | what is due today | tasks_list_tasks,tasks_list_my_tasks
+  * | who visited my docs | docs_get_site_analytics
+  desk | who is on my website | list_online_visitors`)).toEqual([]);
+  // the grouped tools of Video and Frame don't take the places, also where no app has it in a tool's name
+  const top = rank("remove background", all.filter((x) => x.app !== "image")); expect(top[0]!.tool.name).toBe("cut_out_picture");
+  const n = new Map<object, number>(); for (const h of rank("add to a project", all)) n.set(h.tool, (n.get(h.tool) ?? 0) + 1); expect(Math.max(...n.values())).toBeLessThanOrEqual(2);
+});
 test("a tool that deletes, disconnects or takes away comes first only when it was asked for", () => {
   const first = (app: string, q: string) => rank(q, all.filter((x) => x.app === app))[0]!.tool.name;
   const top = (app: string, q: string) => rank(q, all.filter((x) => x.app === app)).slice(0, 3).map((h) => h.tool.name).join(" ");
