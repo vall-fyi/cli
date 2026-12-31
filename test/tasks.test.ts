@@ -10,7 +10,7 @@ test("tasks show: text output with the API's task shape (checklist is a summary,
 });
 test("tasks list: --done asks for done tasks; every --label is sent", () => {
   const q = listQuery(parse(["list", "-p", "WEB", "--done", "--label", "a", "--label", "b"], { bool: ["done"], multi: ["label"], alias: { p: "project", n: "limit" } }));
-  expect(q).toMatchObject({ project: "WEB", done: "done", label: "a,b", limit: 50 });
+  expect(q).toMatchObject({ project: "WEB", done: "done", label: ["a", "b"], limit: 50 });
 });
 test("tasks archive and restore: one task or a whole project, never by accident", async () => {
   const seen: string[] = [];
