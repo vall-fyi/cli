@@ -141,7 +141,11 @@ test("everyday words that led to another app (AGENTS-3751)", () => {
   * | restore my backup | backups_restore_snapshot,backups_list_restores,backups_restore_source
   * | what is due today | tasks_list_tasks,tasks_list_my_tasks
   * | who visited my docs | docs_get_site_analytics
-  desk | who is on my website | list_online_visitors`)).toEqual([]);
+  desk | who is on my website | list_online_visitors
+  * | make a deal | contacts_create_deal
+  * | watch a website | monitor_create_check
+  * | connect a form to tasks | flows_create_flow,flows_write_flow
+  * | put a form on the page | pages_add_section`)).toEqual([]);
   // the grouped tools of Video and Frame don't take the places, also where no app has it in a tool's name
   const top = rank("remove background", all.filter((x) => x.app !== "image")); expect(top[0]!.tool.name).toBe("cut_out_picture");
   const n = new Map<object, number>(); for (const h of rank("add to a project", all)) n.set(h.tool, (n.get(h.tool) ?? 0) + 1); expect(Math.max(...n.values())).toBeLessThanOrEqual(2);
