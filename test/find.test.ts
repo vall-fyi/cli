@@ -1,5 +1,5 @@
 // What somebody says in everyday words, and the tool that does it, over every tool the apps listed on 27 December 2026
-// (tools.json.gz: names, descriptions and arguments only). AGENTS-2657.
+// (tools.json.gz: names, descriptions and arguments only; the drawing app's as of January 2027). AGENTS-2657.
 import { expect, test } from "bun:test";
 import { rank, stem } from "../src/mcp/find";
 
@@ -10,6 +10,24 @@ const misses = (list: string) => list.trim().split("\n").flatMap((l) => {
   const [app, q, want] = l.split("|").map((s) => s.trim()) as [string, string, string];
   const top = rank(q, app === "*" ? all : all.filter((x) => x.app === app)).slice(0, 3).map((h) => `${app === "*" ? `${h.app}_` : ""}${h.tool.name}${h.action ? `:${h.action}` : ""}`);
   return want.split(",").some((w) => top.includes(w)) ? [] : [`${app}: ${q} → ${top.join(", ")}`];
+});
+
+test("the drawing app with screens, components and imports: today's words, and the old ones for the same things", () => {
+  expect(misses(`
+  vector | design a screen | draw_document
+  vector | import from figma | import_figma_file,look_at_figma_file
+  vector | make a component | create_component
+  vector | create a symbol | create_component
+  vector | list symbols | list_library
+  vector | delete symbol | delete_component
+  vector | get css | get_document_inspect
+  vector | hand off to a developer | get_document_inspect
+  vector | show me the picture | get_document_picture
+  vector | share a prototype | create_document_share,update_share
+  * | design an app screen | vector_draw_document
+  * | draw a wireframe | vector_draw_document
+  * | import from figma | vector_import_figma_file,frame_figma
+  `)).toEqual([]);
 });
 
 test("the 20 real queries of the audit", () => {
