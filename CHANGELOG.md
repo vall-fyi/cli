@@ -1,8 +1,12 @@
 # Changelog
 
-## Unreleased
+## 0.8.1
 
-- `vall review local` started in a folder of the repository sends the new files of the whole repository, by their names from its top. Those elsewhere were left out without a word. Before the first commit it sends files as they are now, not as they were when added.
+- `vall review local` started in a folder of the repository sends the new files of the whole repository, by their names from its top. Those elsewhere were left out without a word. Before the first commit it sends files as they are now, not as they were when added. Your own git settings (prefixes, text conversions, quoted names) no longer change what is sent.
+- Waiting for a review, a Pilot run or a notification (`--wait`) goes on through a short outage, up to a minute. It ended with an error.
+- `vall tasks list --label a --label b` sends two labels. Tasks with one label named `a,b` were shown too.
+- `vall_find_tool` (`vall mcp`) finds the right app for more everyday words: "update a cell", "link page", "voice over", "site visitors", "back up my database", "make …", "connect …".
+- `npx @vall.fyi/cli` says what to do when the program for your system wasn't installed, and on Alpine.
 
 ## 0.8.0
 
